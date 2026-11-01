@@ -67,7 +67,9 @@ class PortfolioResponse(BaseModel):
 
 
 @router.get("", response_model=PortfolioResponse, summary="View your portfolio")
-async def get_portfolio(user: dict = Depends(get_current_user)) -> PortfolioResponse:
+async def get_portfolio(
+    user: dict = Depends(get_current_user),
+) -> PortfolioResponse:
     """Get the user's portfolio with all positions."""
     user_id = user["user_id"]
     portfolio = app_state.portfolio_store.get_or_create_portfolio(user_id)

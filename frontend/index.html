@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portfolio Research</title>
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body class="auth-page">
+    <main class="auth-shell">
+      <a class="brand" href="/">portfolio<span>research</span></a>
+      <section class="auth-card" aria-labelledby="auth-title">
+        <p class="eyebrow">PRIVATE INVESTOR WORKSPACE</p>
+        <h1 id="auth-title">Welcome back</h1>
+        <p class="muted" id="auth-subtitle">Sign in to understand your portfolio.</p>
+        <div class="notice" id="auth-notice" role="alert" hidden></div>
+        <form id="auth-form" novalidate>
+          <label class="field name-field" hidden>
+            <span>Your name</span>
+            <input id="name" name="name" autocomplete="name" placeholder="Aarav Mehta">
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input id="password" name="password" type="password" autocomplete="current-password" required minlength="6" placeholder="At least 6 characters">
+          </label>
+          <button class="button button-primary" id="auth-submit" type="submit">Sign in</button>
+        </form>
+        <p class="auth-switch" id="auth-switch">New to Portfolio Research? <button type="button" class="link-button" id="toggle-auth">Create an account</button></p>
+      </section>
+      <p class="legal">For research and information only. Not investment advice.</p>
+    </main>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

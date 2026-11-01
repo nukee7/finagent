@@ -28,6 +28,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app_state.initialize()
     logger.info("Portfolio Agent initialized")
     yield
+    app_state.shutdown()
     logger.info("Portfolio Agent shut down")
 
 

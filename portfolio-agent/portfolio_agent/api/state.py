@@ -27,7 +27,15 @@ class AppState:
         self.price_fetcher = None  # GetCurrentPrice implementation
 
     def initialize(self) -> None:
-        self.user_store = UserStore()
+        database_url = os.getenv("DATABASE_URL", "").strip()
+        if database_url:
+            from portfolio_agent.store.postgres_user_store import PostgresUserStore
+
+            self.user_store = PostgresUserStore(database_url)
+            logger.info("Using PostgreSQL user store")
+        else:
+            self.user_store = UserStore()
+            logger.warning("DATABASE_URL is not set; user data will not persist after restart")
         self.portfolio_store = PortfolioStore()
         self.llm = PortfolioLLM(api_key=os.getenv("OPENAI_API_KEY"))
         self.delegator = AgentDelegator()
@@ -39,6 +47,11 @@ class AppState:
             logger.info("Using Yahoo Finance price fetcher")
         except Exception as e:
             logger.warning("Price fetcher unavailable: %s", e)
+
+    def shutdown(self) -> None:
+        """Close database resources created at application startup."""
+        if self.user_store and hasattr(self.user_store, "close"):
+            self.user_store.close()
 
 
 app_state = AppState()

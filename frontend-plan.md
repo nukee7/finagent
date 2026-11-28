@@ -1,7 +1,17 @@
 # Frontend Plan
 
 **Stack:** Plain HTML + CSS + vanilla JS (no React, no build step)
-**Served from:** Backend server (port 8001)
+**Location:** `frontend/` (separate from the Portfolio Agent package)
+
+**Served by:** the standalone frontend server on port `3000`. It calls the Portfolio Agent API on port `8001`.
+
+## Local services and routes
+
+| Service | Port | Routes | Responsibility |
+|---|---:|---|---|
+| Frontend | 3000 | `/`, `/portfolio`, `/app.js`, `/style.css` | Serves the browser UI. |
+| Portfolio Agent API | 8001 | `/auth/*`, `/portfolio/*`, `/query`, `/health`, `/docs` | Authentication, portfolio management, and research queries. |
+| Company Agent API | 8000 | `/research`, `/health`, `/docs` | Company research work products. |
 
 ---
 
@@ -148,10 +158,10 @@ One port (8001). Everything runs in the same process. Frontend is served as stat
 
 ```
 frontend/
-├── index.html          ← Sign in / Sign up page (served at /)
-├── portfolio.html      ← Portfolio + Chat page (served at /portfolio)
-├── style.css           ← Shared styles
-└── app.js              ← All JS (auth, portfolio CRUD, chat, API calls)
+├── index.html              ← Sign in / Sign up page (served at /)
+├── portfolio.html          ← Portfolio + Chat page (served at /portfolio)
+├── style.css               ← Shared styles
+└── app.js                  ← All JS (auth, portfolio CRUD, chat, API calls)
 ```
 
 4 files total. No build step. No npm. No framework.

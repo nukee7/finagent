@@ -1,11 +1,24 @@
-# API layer
-fastapi==0.115.0
-uvicorn==0.30.1
-pydantic==2.9.0
+# Shared runtime dependencies for all services in this repository.
+# Install into the single project environment with:
+#   venv/bin/python -m pip install -r requirements.txt
 
-# Dev / testing
-pytest==7.4.4
-pytest-asyncio==0.23.8
-mypy==1.11.0
-ruff==0.5.0
-httpx==0.27.0
+# API and validation
+fastapi>=0.141.1
+uvicorn>=0.53.0
+pydantic>=2.13.5
+
+# Authentication and database
+PyJWT>=2.8.0
+psycopg[binary]>=3.2.0
+
+# Agent and external data integrations
+openai>=1.35.0
+httpx>=0.27.0
+yfinance>=0.2.40
+pdfplumber>=0.10.0
+
+# Development and testing
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+mypy>=1.5.0
+ruff>=0.1.0

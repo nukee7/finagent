@@ -26,9 +26,13 @@ def calculate_allocation(portfolio: Portfolio) -> dict:
     by_sector: dict[str, float] = {}
     by_type: dict[str, float] = {}
 
+    # Weights are relative to total market value (current value, falling back
+    # to invested value per position) so they always sum to 100%.
+    total_value = sum((p.current_value or p.invested_value) for p in portfolio.positions)
+
     for p in portfolio.positions:
         value = p.current_value or p.invested_value
-        weight = (value / total_invested * 100) if total_invested > 0 else 0
+        weight = (value / total_value * 100) if total_value > 0 else 0
 
         positions.append({
             "ticker": p.ticker,
@@ -78,12 +82,12 @@ def calculate_concentration(portfolio: Portfolio) -> dict:
 
     Returns top holdings, HHI (Herfindahl-Hirschman Index), and warnings.
     """
-    total_invested = portfolio.total_invested or 1
+    total_value = sum((p.current_value or p.invested_value) for p in portfolio.positions) or 1
 
     weights = []
     for p in portfolio.positions:
         value = p.current_value or p.invested_value
-        weight = value / total_invested * 100
+        weight = value / total_value * 100
         weights.append({
             "ticker": p.ticker,
             "name": p.name,

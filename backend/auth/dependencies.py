@@ -1,11 +1,11 @@
-"""FastAPI auth dependencies — extract and verify user from request."""
+"""FastAPI auth dependencies."""
 
 from __future__ import annotations
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from portfolio_agent.auth.tokens import verify_token
+from backend.auth.tokens import verify_token
 
 security = HTTPBearer()
 
@@ -13,11 +13,6 @@ security = HTTPBearer()
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
 ) -> dict:
-    """Extract and verify the current user from the Authorization header.
-
-    Returns the JWT payload: {"user_id": ..., "email": ...}
-    Raises 401 if token is missing or invalid.
-    """
     token = credentials.credentials
     payload = verify_token(token)
     if payload is None:

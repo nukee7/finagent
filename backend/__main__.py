@@ -1,6 +1,5 @@
-"""Entry point: python -m portfolio_agent"""
+"""Entry point: python -m backend"""
 
-from portfolio_agent.api.app import create_app
 import uvicorn
 import logging
 import os
@@ -11,7 +10,7 @@ host = os.getenv("HOST", "127.0.0.1")
 port = int(os.getenv("PORT", "8001"))
 
 uvicorn.run(
-    "portfolio_agent.api.app:create_app",
+    "backend.api.app:create_app",
     factory=True,
     host=host,
     port=port,

@@ -1,7 +1,9 @@
-"""Query route — ask questions about your portfolio.
+"""Query route — calls the Portfolio Agent for research.
 
-This is the main research endpoint. Takes natural language,
-runs the pipeline, returns structured answer.
+The backend's only job here is:
+1. Get the user's portfolio from the store
+2. Pass it to the Portfolio Agent with the question
+3. Return the agent's response
 """
 
 from __future__ import annotations
@@ -11,18 +13,16 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from portfolio_agent.auth.dependencies import get_current_user
-from portfolio_agent.api.state import app_state
-from portfolio_agent.workflow.pipeline import run_portfolio_query
+from backend.auth.dependencies import get_current_user
+from backend.api.state import app_state
 
 router = APIRouter()
 
 
 class QueryRequest(BaseModel):
     question: str = Field(
-        ...,
-        description="Natural language question about your portfolio",
-        examples=["What are my top holdings?", "Tell me about Reliance Industries"],
+        ..., description="Natural language question about your portfolio",
+        examples=["What are my top holdings?", "Tell me about Reliance"],
     )
 
 
@@ -41,20 +41,9 @@ class QueryResponse(BaseModel):
     timestamp: str = ""
 
 
-@router.post("/query", response_model=QueryResponse, summary="Ask a question about your portfolio")
-async def query(
-    body: QueryRequest,
-    user: dict = Depends(get_current_user),
-) -> QueryResponse:
-    """Ask a natural language question about your portfolio.
-
-    The Portfolio Agent will:
-    1. Understand your question
-    2. Look at your portfolio holdings
-    3. Run calculations (allocation, exposure, concentration)
-    4. Delegate to the Company Agent for stock research if needed
-    5. Synthesize a clear answer with evidence
-    """
+@router.post("/query", response_model=QueryResponse, summary="Ask about your portfolio")
+async def query(body: QueryRequest, user: dict = Depends(get_current_user)) -> QueryResponse:
+    """Ask a natural language question. The Portfolio Agent handles all research."""
     portfolio = app_state.portfolio_store.get_portfolio(user["user_id"])
     if not portfolio or not portfolio.positions:
         raise HTTPException(
@@ -62,11 +51,14 @@ async def query(
             detail="No portfolio found. Add positions first via POST /portfolio/positions",
         )
 
-    result = await run_portfolio_query(
+    if not app_state.portfolio_agent:
+        raise HTTPException(status_code=503, detail="Portfolio Agent not available")
+
+    # Call the Portfolio Agent — it's a pure function: question + portfolio → answer
+    result = await app_state.portfolio_agent.query(
         question=body.question,
         portfolio=portfolio,
-        llm=app_state.llm,
-        delegator=app_state.delegator,
+        price_fetcher=app_state.price_fetcher,
     )
 
     return QueryResponse(
@@ -89,7 +81,8 @@ async def query(
 async def health() -> dict:
     return {
         "status": "ok",
-        "service": "portfolio-agent",
+        "service": "backend",
         "timestamp": datetime.now().isoformat(),
-        "llm_available": app_state.llm.is_available if app_state.llm else False,
+        "portfolio_agent": app_state.portfolio_agent is not None,
+        "price_fetcher": app_state.price_fetcher is not None,
     }

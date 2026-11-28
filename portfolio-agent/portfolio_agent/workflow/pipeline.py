@@ -1,11 +1,11 @@
 """Portfolio Agent pipeline.
 
 Steps:
-  1. Load portfolio context
+  1. Load portfolio context + refresh prices
   2. Understand + Plan (LLM call #1)
   3. Run calculations (deterministic)
   4. Delegate to specialists (Company Agent)
-  5. Synthesize answer (LLM call #2)
+  5. Synthesize answer (LLM call #2, with fallback)
   6. Build response
 
 2 LLM calls total. Calculations and delegation are tool/engine work.
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from datetime import date
 
 from portfolio_agent.models.portfolio import Portfolio
 from portfolio_agent.orchestration.llm import PortfolioLLM
@@ -26,19 +27,128 @@ logger = logging.getLogger(__name__)
 
 
 def _portfolio_summary(portfolio: Portfolio) -> str:
-    """Build a text summary of the portfolio for LLM prompts."""
+    """Build a rich text summary of the portfolio for LLM prompts.
+
+    Includes current prices and P&L when available.
+    """
     if not portfolio.positions:
         return "No positions in portfolio."
 
     lines: list[str] = []
+    total_invested = portfolio.total_invested
+    total_current = portfolio.total_current_value
+
+    # Header
+    lines.append(f"Total invested: ₹{total_invested:,.0f}")
+    if total_current:
+        pnl = total_current - total_invested
+        pnl_pct = (pnl / total_invested * 100) if total_invested > 0 else 0
+        lines.append(f"Current value: ₹{total_current:,.0f} (P&L: ₹{pnl:,.0f}, {pnl_pct:+.1f}%)")
+    lines.append("")
+
+    # Positions (weights relative to total market value so they sum to 100%)
+    total_value = sum((p.current_value or p.invested_value) for p in portfolio.positions)
     for p in portfolio.positions:
         value = p.current_value or p.invested_value
-        lines.append(
-            f"  {p.ticker} ({p.name}) — {p.position_type.value}, "
-            f"qty: {p.quantity}, invested: ₹{p.invested_value:,.0f}, "
-            f"sector: {p.sector or 'Unknown'}"
-        )
+        weight = (value / total_value * 100) if total_value > 0 else 0
+        line = f"  {p.ticker} ({p.name}) — {p.position_type.value}, qty: {p.quantity}"
+        line += f", invested: ₹{p.invested_value:,.0f}"
+        if p.current_price:
+            pnl = (p.current_value or 0) - p.invested_value
+            pnl_pct = (pnl / p.invested_value * 100) if p.invested_value > 0 else 0
+            line += f", current: ₹{p.current_value:,.0f} ({pnl_pct:+.1f}%)"
+        line += f", weight: {weight:.1f}%, sector: {p.sector or 'Unknown'}"
+        lines.append(line)
+
     return "\n".join(lines)
+
+
+def _build_fallback_answer(question: str, portfolio: Portfolio, calc_results: dict) -> dict:
+    """Build a useful answer from calculations alone when LLM is unavailable.
+
+    Instead of saying 'check your API key', actually use the data we have.
+    """
+    alloc = calc_results.get("allocation", {})
+    conc = calc_results.get("concentration", {})
+
+    parts: list[str] = []
+
+    # Portfolio overview
+    total_inv = alloc.get("total_invested", 0)
+    total_cur = alloc.get("total_current_value")
+    parts.append(f"Your portfolio has {alloc.get('position_count', 0)} positions with ₹{total_inv:,.0f} invested.")
+    if total_cur:
+        pnl = alloc.get("total_pnl", 0)
+        pnl_pct = alloc.get("total_pnl_pct", 0)
+        parts.append(f"Current value: ₹{total_cur:,.0f} (P&L: ₹{pnl:,.0f}, {pnl_pct:+.1f}%).")
+
+    # Top holdings
+    positions = alloc.get("positions", [])
+    if positions:
+        parts.append("\nTop holdings by weight:")
+        for pos in positions[:5]:
+            line = f"  {pos['ticker']} ({pos['name']}) — {pos['weight_pct']:.1f}%"
+            if pos.get("current_price"):
+                line += f", ₹{pos['current_value']:,.0f}"
+                if pos['pnl'] != 0:
+                    line += f" ({pos['pnl_pct']:+.1f}%)"
+            parts.append(line)
+
+    # Sector breakdown
+    sectors = alloc.get("by_sector", {})
+    if sectors:
+        parts.append("\nSector allocation:")
+        for sector, pct in list(sectors.items())[:5]:
+            parts.append(f"  {sector}: {pct:.1f}%")
+
+    # Concentration
+    if conc:
+        parts.append(f"\nConcentration: {conc.get('concentration_level', 'unknown')}")
+        for w in conc.get("warnings", []):
+            parts.append(f"  ⚠ {w}")
+
+    parts.append("\n(Note: LLM synthesis unavailable — showing raw calculation results)")
+
+    key_findings = []
+    if positions:
+        key_findings.append(f"Largest holding: {positions[0]['ticker']} at {positions[0]['weight_pct']:.1f}%")
+    if sectors:
+        top_sector = list(sectors.keys())[0]
+        key_findings.append(f"Largest sector: {top_sector} at {sectors[top_sector]:.1f}%")
+    if conc and conc.get("warnings"):
+        key_findings.append(conc["warnings"][0])
+
+    return {
+        "answer": "\n".join(parts),
+        "key_findings": key_findings,
+        "risks_and_limitations": ["LLM synthesis unavailable — showing calculation data only"],
+        "follow_up_questions": [
+            "What are my sector exposures?",
+            "Am I too concentrated?",
+            "Tell me about my top holding",
+        ],
+    }
+
+
+async def _refresh_prices(portfolio: Portfolio, price_fetcher) -> int:
+    """Auto-refresh prices if a fetcher is available. Returns count of updated positions."""
+    if not price_fetcher or not portfolio.positions:
+        return 0
+
+    tickers = [p.ticker for p in portfolio.positions]
+    try:
+        results = await price_fetcher.get_prices(tickers)
+        updated = 0
+        for pr in results:
+            if pr.current_price is not None:
+                for p in portfolio.positions:
+                    if p.ticker.upper() == pr.ticker.upper():
+                        p.current_price = pr.current_price
+                        updated += 1
+        return updated
+    except Exception as e:
+        logger.warning("Auto price refresh failed: %s", e)
+        return 0
 
 
 async def run_portfolio_query(
@@ -46,12 +156,9 @@ async def run_portfolio_query(
     portfolio: Portfolio,
     llm: PortfolioLLM,
     delegator: AgentDelegator,
+    price_fetcher=None,
 ) -> dict:
-    """Execute the full portfolio query pipeline.
-
-    Returns a dict with: answer, key_findings, calculations, research,
-    limitations, trace, processing_time.
-    """
+    """Execute the full portfolio query pipeline."""
     start = time.time()
     trace: list[str] = []
 
@@ -60,8 +167,15 @@ async def run_portfolio_query(
         trace.append(entry)
         logger.info(entry)
 
-    # --- Step 1: Load portfolio context ---
+    # --- Step 1: Load portfolio context + auto-refresh prices ---
     log("step_1", f"Portfolio loaded: {portfolio.position_count} positions, ₹{portfolio.total_invested:,.0f} invested")
+
+    if price_fetcher:
+        updated = await _refresh_prices(portfolio, price_fetcher)
+        if updated > 0:
+            log("step_1", f"Refreshed prices for {updated} positions")
+            if portfolio.total_current_value:
+                log("step_1", f"Current value: ₹{portfolio.total_current_value:,.0f}")
 
     summary_text = _portfolio_summary(portfolio)
 
@@ -87,30 +201,27 @@ async def run_portfolio_query(
     # --- Step 3: Run calculations (deterministic) ---
     calc_results: dict = {}
 
+    # Always run allocation — it's cheap and the synthesis always benefits from it
+    calc_results["allocation"] = calculate_allocation(portfolio)
+    log("step_3", f"Allocation calculated: {calc_results['allocation']['position_count']} positions")
+
     if needs_calc:
-        log("step_3", "Running portfolio calculations")
-
-        calc_types = plan.get("calculation_types", ["allocation"])
-
-        if "allocation" in calc_types or "exposure" in calc_types:
-            calc_results["allocation"] = calculate_allocation(portfolio)
-            log("step_3", f"Allocation calculated: {calc_results['allocation']['position_count']} positions")
-
+        calc_types = plan.get("calculation_types", [])
         if "concentration" in calc_types:
             calc_results["concentration"] = calculate_concentration(portfolio)
             log("step_3", f"Concentration: {calc_results['concentration']['concentration_level']}")
-
-        # Default: always calculate allocation if any calculation requested
-        if not calc_results:
-            calc_results["allocation"] = calculate_allocation(portfolio)
     else:
-        log("step_3", "No calculations needed")
+        log("step_3", "Only allocation calculated (always-on)")
 
     # --- Step 4: Delegate to specialists ---
     research_results: list[dict] = []
 
     if needs_research and research_targets:
         log("step_4", f"Delegating research for {len(research_targets)} companies")
+
+        # Derive period scope from current date
+        current_year = date.today().year
+        period_scope = f"FY{current_year - 1}-FY{current_year}"
 
         for target in research_targets:
             ticker = target.get("ticker", "")
@@ -122,24 +233,32 @@ async def run_portfolio_query(
                 ticker=ticker,
                 name=name,
                 question=rq,
+                period_scope=period_scope,
             )
             research_results.append(result)
             log("step_4", f"Research for {ticker}: {result.get('status', 'unknown')}")
     else:
         log("step_4", "No delegation needed")
 
-    # --- Step 5: Synthesize answer (LLM #2) ---
+    # --- Step 5: Synthesize answer (LLM #2 with fallback) ---
     log("step_5", "Synthesizing answer")
 
     calc_text = json.dumps(calc_results, indent=2, default=str) if calc_results else ""
     research_text = json.dumps(research_results, indent=2, default=str) if research_results else ""
 
-    synthesis = await llm.synthesize_answer(
-        question=question,
-        portfolio_summary=summary_text,
-        calculation_results=calc_text,
-        research_results=research_text,
-    )
+    if llm.is_available:
+        synthesis = await llm.synthesize_answer(
+            question=question,
+            portfolio_summary=summary_text,
+            calculation_results=calc_text,
+            research_results=research_text,
+        )
+        if not synthesis.get("answer"):
+            synthesis = _build_fallback_answer(question, portfolio, calc_results)
+            log("step_5", "LLM returned empty — using fallback")
+    else:
+        synthesis = _build_fallback_answer(question, portfolio, calc_results)
+        log("step_5", "No LLM — using calculation-based fallback")
 
     log("step_5", "Synthesis complete")
 

@@ -1,7 +1,7 @@
 # Frontend Plan
 
 **Stack:** Plain HTML + CSS + vanilla JS (no React, no build step)
-**Served from:** FastAPI static files on the Portfolio Agent (port 8001)
+**Served from:** Backend server (port 8001)
 
 ---
 
@@ -40,8 +40,8 @@ Single page with two forms (toggle between them).
 ```
 
 **API calls:**
-- Sign Up → `POST /auth/signup` → gets JWT token → stores in localStorage → redirects to `/portfolio`
-- Sign In → `POST /auth/signin` → gets JWT token → stores in localStorage → redirects to `/portfolio`
+- Sign Up → `POST /auth/signup` → stores JWT in localStorage → redirects to `/portfolio`
+- Sign In → `POST /auth/signin` → stores JWT in localStorage → redirects to `/portfolio`
 
 **On load:** Check localStorage for token. If valid, redirect to `/portfolio`.
 
@@ -104,7 +104,30 @@ Two sections side by side (or stacked on mobile).
 
 ---
 
-## API Routes Used
+## System Architecture
+
+```
+Frontend (static files)          Backend (port 8001)
+┌──────────────────┐            ┌──────────────────────────────────┐
+│  index.html      │            │  FastAPI server                  │
+│  portfolio.html  │───HTTP────→│                                  │
+│  style.css       │            │  /auth/*        → auth module    │
+│  app.js          │            │  /portfolio/*   → portfolio CRUD │
+│                  │            │  /query         → Router         │
+└──────────────────┘            │                    ↓             │
+                                │              Portfolio Agent     │
+                                │              (library call)      │
+                                │                    ↓             │
+                                │              Company Agent       │
+                                │              (library call)      │
+                                └──────────────────────────────────┘
+```
+
+One port (8001). Everything runs in the same process. Frontend is served as static files.
+
+---
+
+## API Routes
 
 | Page | Action | Method | Endpoint | Auth? |
 |------|--------|--------|----------|-------|
@@ -124,15 +147,14 @@ Two sections side by side (or stacked on mobile).
 ## Files
 
 ```
-portfolio-agent/
-└── static/
-    ├── index.html          ← Sign in / Sign up page (served at /)
-    ├── portfolio.html      ← Portfolio + Chat page (served at /portfolio)
-    ├── style.css           ← Shared styles
-    └── app.js              ← All JS (auth, portfolio CRUD, chat, API calls)
+frontend/
+├── index.html          ← Sign in / Sign up page (served at /)
+├── portfolio.html      ← Portfolio + Chat page (served at /portfolio)
+├── style.css           ← Shared styles
+└── app.js              ← All JS (auth, portfolio CRUD, chat, API calls)
 ```
 
-**4 files total. No build step. No npm. No framework.**
+4 files total. No build step. No npm. No framework.
 
 ---
 

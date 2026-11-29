@@ -34,7 +34,9 @@ Respond ONLY with valid JSON:
     {"ticker": "RELIANCE", "name": "Reliance Industries", "question": "specific research question for this company"}
   ],
   "needs_fund_analysis": true/false,
-  "fund_analysis_targets": [],
+  "fund_analysis_targets": [
+    {"ticker": "as listed in the portfolio", "name": "fund name as listed", "question": "specific question for this fund"}
+  ],
   "can_answer_directly": true/false,
   "direct_answer_reason": "if can_answer_directly, why no delegation needed"
 }
@@ -44,7 +46,9 @@ Rules:
 - If the question is about the portfolio as a whole (allocation, exposure, top holdings), set needs_calculation=true
 - If the question is general ("what do I own?"), needs_calculation=true with calculation_types=["allocation"]
 - company_research_targets should only include companies in the user's portfolio
-- For each company_research_targets, write a focused research_question that the Company Agent can answer"""
+- For each company_research_targets, write a focused research_question that the Company Agent can answer
+- Holdings of type mutual_fund go in fund_analysis_targets (set needs_fund_analysis=true), never in company_research_targets
+- fund_analysis_targets should only include funds in the user's portfolio"""
 
 UNDERSTAND_PLAN_USER = """USER QUESTION: "{question}"
 
@@ -60,6 +64,12 @@ Rules:
 - Start with a direct answer to the question
 - Cite specific numbers from calculations (don't make up numbers)
 - Reference company research findings when relevant
+- Company research arrives as briefs tied to the investor's holding: use "answer_for_question",
+  "key_points", "bull_case"/"bear_case", "risks" and "position_relevance", and connect them to the
+  holding's weight and P&L. Only state company facts that appear in a brief.
+- Fund briefs ("kind": "fund") carry NAV, the position's value at NAV and P&L. Fund holdings, sector mix
+  and returns are not available: say so if the question needs them, never estimate them
+- If a brief's status is partial, error, blocked or needs_review, say what is missing instead of filling the gap
 - Mention limitations and data freshness
 - Do NOT give buy/sell/hold advice
 - Use INR (₹) for Indian market values
@@ -81,7 +91,7 @@ PORTFOLIO:
 CALCULATION RESULTS:
 {calculation_results}
 
-COMPANY RESEARCH:
+DELEGATED RESEARCH (company and fund briefs):
 {research_results}
 
 Synthesize a clear answer for the investor."""
@@ -188,7 +198,7 @@ class PortfolioLLM:
             question=question,
             portfolio_summary=portfolio_summary,
             calculation_results=calculation_results or "No calculations performed.",
-            research_results=research_results or "No company research performed.",
+            research_results=research_results or "No delegated research performed.",
         )
         # An empty result (call succeeded, nothing useful) lets the pipeline
         # use its calculation-based fallback. Real failures raise LLMError.

@@ -17,7 +17,50 @@ class AgentDelegator:
 
     def __init__(self) -> None:
         self._company_agents: dict[str, object] = {}   # keyed by api_key
+        self._company_tools: dict[str, object] = {}    # keyed by api_key
+        self._nav_tool = None
         self._fund_agent = None
+
+    def _get_company_tools(self, api_key: str | None = None):
+        """Company Agent tool registry, built once per distinct api_key."""
+        cache_key = api_key or ""
+        if cache_key not in self._company_tools:
+            from company_agent.api.dependencies import _create_default_registry
+            self._company_tools[cache_key] = _create_default_registry(api_key=api_key)
+        return self._company_tools[cache_key]
+
+    async def company_brief(
+        self,
+        holding,
+        question: str,
+        period_scope: str,
+        as_of_date: date | None = None,
+        api_key: str | None = None,
+    ) -> dict:
+        """Portfolio-mode delegation: one LLM call, brief shaped for portfolio synthesis.
+
+        `holding` is a portfolio_agent.workflow.delegated_company.HoldingContext.
+        Standalone company chats keep using research_company (full Company Agent).
+        """
+        from portfolio_agent.workflow.delegated_company import DelegatedCompanyWorkflow
+
+        logger.info("Delegating company brief: %s (%s)", holding.name, holding.ticker)
+        try:
+            workflow = DelegatedCompanyWorkflow(
+                tools=self._get_company_tools(api_key), api_key=api_key,
+            )
+            return await workflow.run(
+                holding=holding, question=question,
+                period_scope=period_scope, as_of_date=as_of_date,
+            )
+        except Exception as e:
+            logger.error("Company brief failed for %s: %s", holding.ticker, e)
+            return {
+                "ticker": holding.ticker,
+                "name": holding.name,
+                "status": "error",
+                "summary": f"Company brief failed: {e}",
+            }
 
     async def _get_company_agent(self, api_key: str | None = None):
         """Lazy-load a Company Agent, one per distinct api_key (incl. None)."""
@@ -120,6 +163,40 @@ class AgentDelegator:
                 "name": name,
                 "status": "error",
                 "summary": f"Research delegation failed: {e}",
+            }
+
+    def _get_nav_tool(self):
+        """One shared AMFI tool so the NAV file is downloaded once per hour, not per query."""
+        if self._nav_tool is None:
+            from mutual_fund_agent.tools import AmfiNavTool
+            self._nav_tool = AmfiNavTool()
+        return self._nav_tool
+
+    async def fund_brief(
+        self,
+        holding,
+        question: str,
+        api_key: str | None = None,
+    ) -> dict:
+        """Portfolio-mode delegation: one LLM call, fund brief shaped for portfolio synthesis.
+
+        `holding` is a portfolio_agent.workflow.delegated_fund.FundHoldingContext.
+        Standalone fund chats keep using analyze_fund (full Mutual Fund Agent).
+        """
+        from portfolio_agent.workflow.delegated_fund import DelegatedFundWorkflow
+
+        logger.info("Delegating fund brief: %s", holding.name)
+        try:
+            workflow = DelegatedFundWorkflow(nav_tool=self._get_nav_tool(), api_key=api_key)
+            return await workflow.run(holding=holding, question=question)
+        except Exception as e:
+            logger.error("Fund brief failed for %s: %s", holding.name, e)
+            return {
+                "kind": "fund",
+                "ticker": holding.ticker,
+                "fund_name": holding.name,
+                "status": "error",
+                "summary": f"Fund brief failed: {e}",
             }
 
     async def _get_fund_agent(self):

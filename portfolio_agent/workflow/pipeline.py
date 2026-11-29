@@ -13,6 +13,7 @@ Steps:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -22,8 +23,95 @@ from portfolio_agent.models.portfolio import Portfolio
 from portfolio_agent.orchestration.llm import PortfolioLLM
 from portfolio_agent.orchestration.calculations import calculate_allocation, calculate_concentration
 from portfolio_agent.orchestration.delegator import AgentDelegator
+from portfolio_agent.models.portfolio import PositionType
+from portfolio_agent.workflow.delegated_company import HoldingContext
+from portfolio_agent.workflow.delegated_fund import FundHoldingContext
 
 logger = logging.getLogger(__name__)
+
+MAX_COMPANY_TARGETS = 2
+MAX_FUND_TARGETS = 2
+
+
+def _find_holding(portfolio: Portfolio, target: dict) -> list:
+    """Positions matching a target by ticker, else by exact name (case-insensitive)."""
+    ticker = (target.get("ticker") or "").strip()
+    matches = portfolio.get_positions_by_ticker(ticker) if ticker else []
+    if not matches:
+        name = (target.get("name") or "").strip().lower()
+        matches = [p for p in portfolio.positions if name and p.name.lower() == name]
+    return matches
+
+
+def _route_targets(portfolio: Portfolio, companies: list[dict], funds: list[dict]):
+    """Route each target by the holding's stored type, not by the planner's guess."""
+    out_c, out_f, seen = [], [], set()
+    for target in list(companies) + list(funds):
+        matches = _find_holding(portfolio, target)
+        key = (matches[0].ticker.upper() if matches else (target.get("ticker") or target.get("name") or "")).upper()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        is_fund = (
+            matches[0].position_type == PositionType.MUTUAL_FUND if matches
+            else target in funds
+        )
+        (out_f if is_fund else out_c).append(target)
+    return out_c, out_f
+
+
+def _cap(targets: list[dict], limit: int, kind: str, log) -> list[dict]:
+    if len(targets) > limit:
+        skipped = [t.get("ticker") or t.get("name") or "?" for t in targets[limit:]]
+        log("step_4", f"Capped {kind} delegation at {limit}; skipped {skipped}")
+    return targets[:limit]
+
+
+def _fund_holding_context(portfolio: Portfolio, target: dict) -> FundHoldingContext:
+    """Attach the user's fund position (units, invested, weight) to a target."""
+    matches = _find_holding(portfolio, target)
+    if not matches:
+        return FundHoldingContext(
+            ticker=target.get("ticker") or "",
+            name=target.get("name") or target.get("ticker") or "",
+        )
+    total_value = sum((p.current_value or p.invested_value) for p in portfolio.positions)
+    units = sum(p.quantity for p in matches)
+    invested = sum(p.invested_value for p in matches)
+    value = sum((p.current_value or p.invested_value) for p in matches)
+    return FundHoldingContext(
+        ticker=matches[0].ticker,
+        name=matches[0].name,
+        units=units,
+        avg_buy_nav=(invested / units) if units else None,
+        invested_value=invested,
+        weight_pct=(value / total_value * 100) if total_value > 0 else None,
+    )
+
+
+def _holding_context(portfolio: Portfolio, target: dict) -> HoldingContext:
+    """Attach the user's position (weight, P&L, sector) to a research target."""
+    ticker = target.get("ticker", "")
+    name = target.get("name") or ticker
+    matches = portfolio.get_positions_by_ticker(ticker) if ticker else []
+    if not matches:
+        return HoldingContext(ticker=ticker, name=name)
+
+    total_value = sum((p.current_value or p.invested_value) for p in portfolio.positions)
+    invested = sum(p.invested_value for p in matches)
+    values = [p.current_value for p in matches]
+    current = sum(values) if all(v is not None for v in values) else None
+    value = current if current is not None else invested
+    return HoldingContext(
+        ticker=matches[0].ticker,
+        name=matches[0].name or name,
+        quantity=sum(p.quantity for p in matches),
+        invested_value=invested,
+        current_value=current,
+        pnl_pct=((current - invested) / invested * 100) if current is not None and invested > 0 else None,
+        weight_pct=(value / total_value * 100) if total_value > 0 else None,
+        sector=matches[0].sector,
+    )
 
 
 def _portfolio_summary(portfolio: Portfolio) -> str:
@@ -217,28 +305,51 @@ async def run_portfolio_query(
     # --- Step 4: Delegate to specialists ---
     research_results: list[dict] = []
 
-    if needs_research and research_targets:
-        log("step_4", f"Delegating research for {len(research_targets)} companies")
+    fund_targets = plan.get("fund_analysis_targets", []) if plan.get("needs_fund_analysis") else []
+    company_targets = research_targets if needs_research else []
+    company_targets, fund_targets = _route_targets(portfolio, company_targets, fund_targets)
 
-        # Derive period scope from current date
+    company_targets = _cap(company_targets, MAX_COMPANY_TARGETS, "company", log)
+    fund_targets = _cap(fund_targets, MAX_FUND_TARGETS, "fund", log)
+
+    if company_targets or fund_targets:
         current_year = date.today().year
         period_scope = f"FY{current_year - 1}-FY{current_year}"
 
-        for target in research_targets:
-            ticker = target.get("ticker", "")
-            name = target.get("name", ticker)
-            rq = target.get("question", question)
-
-            log("step_4", f"Researching {ticker} ({name})")
-            result = await delegator.research_company(
-                ticker=ticker,
-                name=name,
-                question=rq,
+        tasks, labels = [], []
+        for target in company_targets:
+            holding = _holding_context(portfolio, target)
+            log("step_4", f"Delegating company brief: {holding.ticker} ({holding.name})")
+            tasks.append(delegator.company_brief(
+                holding=holding,
+                question=target.get("question") or question,
                 period_scope=period_scope,
                 api_key=api_key,
-            )
+            ))
+            labels.append(("company", holding.ticker))
+        for target in fund_targets:
+            holding = _fund_holding_context(portfolio, target)
+            log("step_4", f"Delegating fund brief: {holding.name}")
+            tasks.append(delegator.fund_brief(
+                holding=holding,
+                question=target.get("question") or question,
+                api_key=api_key,
+            ))
+            labels.append(("fund", holding.ticker))
+
+        # Concurrent: one slow or failing target does not block the others.
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for (kind, ticker), result in zip(labels, results):
+            if isinstance(result, BaseException):
+                result = {
+                    "kind": kind,
+                    "ticker": ticker,
+                    "status": "error",
+                    "summary": f"{kind.title()} brief failed: {result}",
+                }
+            result.setdefault("kind", kind)
             research_results.append(result)
-            log("step_4", f"Research for {ticker}: {result.get('status', 'unknown')}")
+            log("step_4", f"{kind.title()} brief for {ticker}: {result.get('status', 'unknown')}")
     else:
         log("step_4", "No delegation needed")
 
@@ -246,7 +357,10 @@ async def run_portfolio_query(
     log("step_5", "Synthesizing answer")
 
     calc_text = json.dumps(calc_results, indent=2, default=str) if calc_results else ""
-    research_text = json.dumps(research_results, indent=2, default=str) if research_results else ""
+    research_text = (
+        json.dumps(research_results, ensure_ascii=False, separators=(",", ":"), default=str)
+        if research_results else ""
+    )
 
     if llm.is_available:
         synthesis = await llm.synthesize_answer(

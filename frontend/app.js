@@ -98,61 +98,127 @@
     return { text: `${change >= 0 ? "+" : "−"}${money.format(Math.abs(change))} (${change >= 0 ? "+" : ""}${percent.toFixed(1)}%)`, className: change >= 0 ? "positive" : "negative" };
   }
 
-  const modeConfig = {
-    portfolio: {
-      title: "Ask about your portfolio",
-      placeholder: "What would you like to know?",
-      pending: "Looking through your portfolio…",
-      empty: "Ask a question to get a clear view of your holdings, allocation, or concentration.",
-      suggestions: ["What are my top holdings?", "Am I concentrated?", "How is my portfolio performing?"],
-    },
-    company: {
-      title: "Research a company",
-      placeholder: "e.g. What drives its revenue, and what are the risks?",
-      pending: "Researching the company — this can take a minute…",
-      empty: "Choose a company above, then ask about its business, financials, risks, or thesis.",
-      suggestions: ["What does the company do and how does it make money?", "What are the key risks?", "Give me the bull and bear case"],
-      picker: { label: "Company <em>(pick a holding or type any company / ticker)</em>", placeholder: "RELIANCE or Infosys", holdings: true },
-    },
-    mutual_fund: {
-      title: "Research a mutual fund",
-      placeholder: "e.g. What is its latest NAV and category?",
-      pending: "Looking up the fund via AMFI…",
-      empty: "Enter a fund name or AMFI scheme code, then ask about its NAV or category.",
-      suggestions: ["What is the latest NAV?", "What category is this fund?", "Give me an overview of this fund"],
-      picker: { label: "Fund <em>(name or AMFI scheme code)</em>", placeholder: "e.g. HDFC Flexi Cap or 118989", holdings: false },
-    },
+  const modeMeta = {
+    portfolio: { label: "Portfolio", placeholder: "Ask about your holdings, allocation, or risk…",
+      suggestions: ["What are my top holdings?", "Am I concentrated?", "How is my portfolio performing?"] },
+    company: { label: "Company", placeholder: "Ask about this company's business, financials, or risks…",
+      suggestions: ["What does it do and how does it make money?", "What are the key risks?", "Bull and bear case?"] },
+    mutual_fund: { label: "Mutual fund", placeholder: "Ask about this fund's NAV or category…",
+      suggestions: ["What is the latest NAV?", "What category is this fund?", "Give me an overview"] },
   };
-  let currentMode = "portfolio";
 
-  function renderSuggestions() {
-    const box = $("#suggestions");
-    box.innerHTML = "<span>Try asking</span>" + modeConfig[currentMode].suggestions
-      .map((text) => `<button type="button">${escapeHtml(text)}</button>`).join("");
-    box.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => ask(button.textContent)));
+  let activeChat = null;       // currently open chat
+  let draftMode = "portfolio"; // mode chosen in the new-chat modal
+
+  async function loadChats() {
+    const chats = await request("/chats");
+    const list = $("#chat-list");
+    if (!chats.length) { list.innerHTML = '<li class="chat-empty">No chats yet</li>'; return; }
+    list.innerHTML = chats.map((chat) => `
+      <li class="chat-item ${activeChat && activeChat.chat_id === chat.chat_id ? "active" : ""}" data-chat="${escapeHtml(chat.chat_id)}">
+        <button class="chat-open" data-chat="${escapeHtml(chat.chat_id)}">
+          <span class="chat-item-title">${escapeHtml(chat.title)}</span>
+          <span class="chat-item-mode">${escapeHtml(modeMeta[chat.mode]?.label || chat.mode)}</span>
+        </button>
+        <button class="chat-del" data-del="${escapeHtml(chat.chat_id)}" aria-label="Delete chat">×</button>
+      </li>`).join("");
+    list.querySelectorAll(".chat-open").forEach((b) =>
+      b.addEventListener("click", () => openChat(chats.find((c) => c.chat_id === b.dataset.chat))));
+    list.querySelectorAll(".chat-del").forEach((b) =>
+      b.addEventListener("click", () => deleteChat(b.dataset.del)));
   }
 
-  function setMode(mode) {
-    currentMode = mode;
-    const config = modeConfig[mode];
-    document.querySelectorAll(".mode-tab").forEach((tab) => {
-      const active = tab.dataset.mode === mode;
-      tab.classList.toggle("active", active);
-      tab.setAttribute("aria-selected", String(active));
-    });
-    const picker = config.picker;
-    $("#company-picker").hidden = !picker;
-    if (picker) {
-      $("#company-picker").querySelector(".field span").innerHTML = picker.label;
-      const input = $("#company-input");
-      input.placeholder = picker.placeholder;
-      input.setAttribute("list", picker.holdings ? "holdings-list" : "");
-      input.value = "";
+  async function deleteChat(id) {
+    if (!window.confirm("Delete this chat?")) return;
+    try {
+      await request(`/chats/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (activeChat && activeChat.chat_id === id) { activeChat = null; resetChatView(); }
+      await loadChats();
+    } catch (error) { showNotice("#portfolio-notice", error.message); }
+  }
+
+  function resetChatView() {
+    $("#chat-title").textContent = "Start or pick a chat";
+    $("#mode-badge").hidden = true;
+    $("#chat-form").hidden = true;
+    $("#suggestions").hidden = true;
+    $("#chat-messages").innerHTML = '<div class="empty-chat"><span class="spark">✦</span><p>Create a new chat and choose a mode to begin.</p></div>';
+  }
+
+  function renderSuggestions(mode) {
+    const box = $("#suggestions");
+    box.hidden = false;
+    box.innerHTML = "<span>Try asking</span>" + (modeMeta[mode]?.suggestions || [])
+      .map((t) => `<button type="button">${escapeHtml(t)}</button>`).join("");
+    box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => ask(b.textContent)));
+  }
+
+  async function openChat(chat) {
+    if (!chat) return;
+    activeChat = chat;
+    const meta = modeMeta[chat.mode] || { label: chat.mode, placeholder: "Ask a question…", suggestions: [] };
+    $("#chat-title").textContent = chat.title;
+    const badge = $("#mode-badge");
+    badge.textContent = meta.label + (chat.subject ? ` · ${chat.subject}` : "");
+    badge.hidden = false;
+    $("#question").placeholder = meta.placeholder;
+    $("#chat-form").hidden = false;
+    document.querySelectorAll(".chat-item").forEach((li) =>
+      li.classList.toggle("active", li.dataset.chat === chat.chat_id));
+
+    const messages = await request(`/chats/${encodeURIComponent(chat.chat_id)}/messages`);
+    const box = $("#chat-messages");
+    if (!messages.length) {
+      box.innerHTML = `<div class="empty-chat"><span class="spark">✦</span><p>New ${escapeHtml(meta.label)} chat. Ask your first question.</p></div>`;
+    } else {
+      box.innerHTML = "";
+      messages.forEach((m) => {
+        const findings = (m.extra?.key_findings?.length)
+          ? `<ul>${m.extra.key_findings.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>` : "";
+        appendMessage(m.role === "user" ? "user" : "assistant", `<p>${escapeHtml(m.content)}</p>${findings}`);
+      });
     }
-    $("#chat-title").textContent = config.title;
-    $("#question").placeholder = config.placeholder;
-    $("#chat-messages").innerHTML = `<div class="empty-chat"><span class="spark">✦</span><p>${escapeHtml(config.empty)}</p></div>`;
-    renderSuggestions();
+    renderSuggestions(chat.mode);
+  }
+
+  function openNewChatModal() {
+    draftMode = "portfolio";
+    document.querySelectorAll(".mode-option").forEach((o) => o.classList.toggle("active", o.dataset.mode === "portfolio"));
+    $("#subject-field").hidden = true;
+    $("#subject-input").value = "";
+    clearNotice("#modal-notice");
+    $("#new-chat-modal").hidden = false;
+  }
+
+  function selectDraftMode(mode) {
+    draftMode = mode;
+    document.querySelectorAll(".mode-option").forEach((o) => o.classList.toggle("active", o.dataset.mode === mode));
+    const needsSubject = mode !== "portfolio";
+    $("#subject-field").hidden = !needsSubject;
+    if (needsSubject) {
+      const input = $("#subject-input");
+      $("#subject-label").innerHTML = mode === "mutual_fund"
+        ? "Fund <em>(name or AMFI scheme code)</em>"
+        : "Company <em>(pick a holding or type any company / ticker)</em>";
+      input.placeholder = mode === "mutual_fund" ? "e.g. HDFC Flexi Cap or 118989" : "e.g. Infosys or RELIANCE";
+      input.setAttribute("list", mode === "company" ? "holdings-list" : "");
+    }
+  }
+
+  async function createChat() {
+    const subject = $("#subject-input").value.trim();
+    if (draftMode !== "portfolio" && !subject) {
+      showNotice("#modal-notice", draftMode === "mutual_fund" ? "Enter a fund name or code." : "Enter a company name or ticker.");
+      return;
+    }
+    try {
+      const payload = { mode: draftMode };
+      if (draftMode !== "portfolio") payload.subject = subject;
+      const chat = await request("/chats", { method: "POST", body: JSON.stringify(payload) });
+      $("#new-chat-modal").hidden = true;
+      await loadChats();
+      await openChat(chat);
+    } catch (error) { showNotice("#modal-notice", error.message); }
   }
 
   function renderPortfolio(portfolio) {
@@ -215,24 +281,19 @@
 
   async function ask(question) {
     const text = question.trim();
-    if (!text) return;
-    const payload = { question: text, mode: currentMode };
-    if (currentMode !== "portfolio") {
-      const subject = $("#company-input").value.trim();
-      const noun = currentMode === "mutual_fund" ? "a fund" : "a company";
-      if (!subject) { $("#company-input").focus(); showNotice("#portfolio-notice", `Choose or enter ${noun} first.`); return; }
-      clearNotice("#portfolio-notice");
-      payload.company = subject;
-    }
-    const label = currentMode !== "portfolio" ? `[${payload.company}] ` : "";
-    appendMessage("user", `<p>${escapeHtml(label + text)}</p>`);
+    if (!text || !activeChat) return;
+    appendMessage("user", `<p>${escapeHtml(text)}</p>`);
     $("#question").value = "";
-    const pending = appendMessage("assistant pending", `<p>${escapeHtml(modeConfig[currentMode].pending)}</p>`);
+    const pending = appendMessage("assistant pending", "<p>Working on it…</p>");
     try {
-      const result = await request("/query", { method: "POST", body: JSON.stringify(payload) });
-      const findings = result.key_findings?.length ? `<ul>${result.key_findings.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : "";
+      const result = await request(`/chats/${encodeURIComponent(activeChat.chat_id)}/messages`, {
+        method: "POST", body: JSON.stringify({ question: text }),
+      });
+      const msg = result.assistant_message;
+      const findings = msg.extra?.key_findings?.length
+        ? `<ul>${msg.extra.key_findings.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>` : "";
       pending.className = "message assistant";
-      pending.innerHTML = `<p>${escapeHtml(result.answer)}</p>${findings}`;
+      pending.innerHTML = `<p>${escapeHtml(msg.content)}</p>${findings}`;
     } catch (error) {
       pending.className = "message assistant error-message";
       pending.innerHTML = `<p>${escapeHtml(error.message)}</p>`;
@@ -261,8 +322,16 @@
       finally { button.disabled = false; button.textContent = "Refresh prices"; }
     });
     $("#chat-form").addEventListener("submit", (event) => { event.preventDefault(); ask($("#question").value); });
-    document.querySelectorAll(".mode-tab").forEach((tab) => tab.addEventListener("click", () => { if (!tab.disabled) setMode(tab.dataset.mode); }));
-    renderSuggestions();
+
+    // Chat sidebar + new-chat modal
+    $("#new-chat-button").addEventListener("click", openNewChatModal);
+    $("#close-modal-button").addEventListener("click", () => { $("#new-chat-modal").hidden = true; });
+    $("#new-chat-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) event.currentTarget.hidden = true; });
+    document.querySelectorAll(".mode-option").forEach((opt) =>
+      opt.addEventListener("click", () => selectDraftMode(opt.dataset.mode)));
+    $("#create-chat-button").addEventListener("click", createChat);
+
+    loadChats().catch((error) => showNotice("#portfolio-notice", error.message));
   }
 
   document.addEventListener("DOMContentLoaded", () => document.body.classList.contains("auth-page") ? initAuth() : initPortfolio());

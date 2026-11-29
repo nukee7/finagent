@@ -15,6 +15,7 @@ class AppState:
     def __init__(self) -> None:
         self.user_store: UserStore | None = None
         self.portfolio_store: PortfolioStore | None = None
+        self.chat_store = None        # ChatStore or PostgresChatStore
         self.portfolio_agent = None   # PortfolioAgent instance
         self.company_agent = None     # CompanyAgent instance (for direct routing)
         self.price_fetcher = None     # GetCurrentPrice instance
@@ -25,10 +26,14 @@ class AppState:
             from backend.store.postgres_user_store import PostgresUserStore
 
             self.user_store = PostgresUserStore(database_url)
-            logger.info("Using PostgreSQL user store")
+            from backend.store.postgres_chat_store import PostgresChatStore
+            self.chat_store = PostgresChatStore(database_url)
+            logger.info("Using PostgreSQL user + chat stores")
         else:
             self.user_store = UserStore()
-            logger.warning("DATABASE_URL is not set; user data will not persist after restart")
+            from backend.store.chat_store import ChatStore
+            self.chat_store = ChatStore()
+            logger.warning("DATABASE_URL is not set; user and chat data will not persist after restart")
         self.portfolio_store = PortfolioStore()
 
         api_key = os.getenv("OPENAI_API_KEY")
@@ -61,8 +66,9 @@ class AppState:
 
     def shutdown(self) -> None:
         """Close database resources created at application startup."""
-        if self.user_store and hasattr(self.user_store, "close"):
-            self.user_store.close()
+        for store in (self.user_store, self.chat_store):
+            if store and hasattr(store, "close"):
+                store.close()
 
 
 app_state = AppState()

@@ -43,34 +43,50 @@
         </form>
       </section>
       <section class="chat-panel panel">
-        <div class="section-heading"><div><p class="eyebrow">RESEARCH ASSISTANT</p><h2 id="chat-title">Ask about your portfolio</h2></div></div>
-        <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="Who do you want to talk to?">
-          <button type="button" class="mode-tab active" role="tab" aria-selected="true" data-mode="portfolio">Portfolio</button>
-          <button type="button" class="mode-tab" role="tab" aria-selected="false" data-mode="company">Company</button>
-          <button type="button" class="mode-tab" role="tab" aria-selected="false" data-mode="mutual_fund">Mutual fund</button>
-        </div>
-        <div class="company-picker" id="company-picker" hidden>
-          <label class="field"><span>Company <em>(pick a holding or type any company / ticker)</em></span>
-            <input id="company-input" list="holdings-list" placeholder="RELIANCE or Infosys" autocomplete="off">
-          </label>
-          <datalist id="holdings-list"></datalist>
-        </div>
-        <div class="chat-messages" id="chat-messages" aria-live="polite">
-          <div class="empty-chat"><span class="spark">✦</span><p>Ask a question to get a clear view of your holdings, allocation, or concentration.</p></div>
-        </div>
-        <form class="chat-form" id="chat-form">
-          <label class="sr-only" for="question">Your question</label>
-          <textarea id="question" rows="2" required placeholder="What would you like to know?"></textarea>
-          <button class="button button-primary" type="submit">Send</button>
-        </form>
-        <div class="suggestions" id="suggestions">
-          <span>Try asking</span>
-          <button type="button">What are my top holdings?</button>
-          <button type="button">Am I concentrated?</button>
-          <button type="button">How is my portfolio performing?</button>
+        <div class="chat-layout">
+          <aside class="chat-sidebar">
+            <button class="button button-primary" id="new-chat-button" type="button">+ New chat</button>
+            <ul class="chat-list" id="chat-list" aria-label="Your chats"></ul>
+          </aside>
+          <div class="chat-main">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">RESEARCH ASSISTANT</p>
+                <h2 id="chat-title">Start or pick a chat</h2>
+              </div>
+              <span class="mode-badge" id="mode-badge" hidden></span>
+            </div>
+            <div class="chat-messages" id="chat-messages" aria-live="polite">
+              <div class="empty-chat"><span class="spark">✦</span><p id="empty-text">Create a new chat and choose a mode to begin.</p></div>
+            </div>
+            <form class="chat-form" id="chat-form" hidden>
+              <label class="sr-only" for="question">Your question</label>
+              <textarea id="question" rows="2" required placeholder="What would you like to know?"></textarea>
+              <button class="button button-primary" type="submit">Send</button>
+            </form>
+            <div class="suggestions" id="suggestions" hidden></div>
+          </div>
         </div>
       </section>
     </main>
+
+    <div class="modal-overlay" id="new-chat-modal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="new-chat-title">
+        <div class="form-title"><h2 id="new-chat-title">New chat</h2><button class="icon-button" id="close-modal-button" type="button" aria-label="Close">×</button></div>
+        <p class="muted modal-help">Pick a mode. It stays fixed for this chat.</p>
+        <div class="mode-choice" id="mode-choice">
+          <button type="button" class="mode-option active" data-mode="portfolio"><strong>Portfolio</strong><span>Your holdings, allocation, concentration</span></button>
+          <button type="button" class="mode-option" data-mode="company"><strong>Company</strong><span>Research one company or stock</span></button>
+          <button type="button" class="mode-option" data-mode="mutual_fund"><strong>Mutual fund</strong><span>Look up a fund by name or code</span></button>
+        </div>
+        <label class="field" id="subject-field" hidden><span id="subject-label">Company <em>(name or ticker)</em></span>
+          <input id="subject-input" list="holdings-list" autocomplete="off" placeholder="e.g. Infosys">
+          <datalist id="holdings-list"></datalist>
+        </label>
+        <div class="notice" id="modal-notice" role="alert" hidden></div>
+        <button class="button button-primary" id="create-chat-button" type="button">Create chat</button>
+      </div>
+    </div>
     <script src="/app.js" defer></script>
   </body>
 </html>

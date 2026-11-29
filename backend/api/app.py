@@ -23,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.api.routes_auth import router as auth_router
 from backend.api.routes_portfolio import router as portfolio_router
 from backend.api.routes_query import router as query_router
+from backend.api.routes_chat import router as chat_router
 from backend.api.state import app_state
 
 logger = logging.getLogger(__name__)
@@ -57,5 +58,6 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
     app.include_router(portfolio_router, prefix="/portfolio", tags=["Portfolio"])
     app.include_router(query_router, tags=["Research"])
+    app.include_router(chat_router)
 
     return app

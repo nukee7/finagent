@@ -16,17 +16,18 @@ class AgentDelegator:
     """Delegates research to Company Agent (and later Mutual Fund Agent)."""
 
     def __init__(self) -> None:
-        self._company_agent = None
-        self._company_tools = None
+        self._company_agents: dict[str, object] = {}   # keyed by api_key
+        self._fund_agent = None
 
-    async def _get_company_agent(self):
-        """Lazy-load the Company Agent to avoid circular imports."""
-        if self._company_agent is None:
+    async def _get_company_agent(self, api_key: str | None = None):
+        """Lazy-load a Company Agent, one per distinct api_key (incl. None)."""
+        cache_key = api_key or ""
+        if cache_key not in self._company_agents:
             from company_agent.agent import CompanyAgent
             from company_agent.api.dependencies import _create_default_registry
-            self._company_tools = _create_default_registry()
-            self._company_agent = CompanyAgent(tools=self._company_tools)
-        return self._company_agent
+            tools = _create_default_registry(api_key=api_key)
+            self._company_agents[cache_key] = CompanyAgent(tools=tools)
+        return self._company_agents[cache_key]
 
     async def research_company(
         self,
@@ -36,6 +37,7 @@ class AgentDelegator:
         period_scope: str = "FY2023-FY2024",
         as_of_date: date | None = None,
         invocation_context: str = "direct_position",
+        api_key: str | None = None,
     ) -> dict:
         """Delegate company research to the Company Agent.
 
@@ -50,7 +52,7 @@ class AgentDelegator:
             )
             from shared.domain.enums import InvocationContext, ResearchDepth
 
-            agent = await self._get_company_agent()
+            agent = await self._get_company_agent(api_key)
 
             request = CompanyResearchRequest(
                 request_id=f"portfolio-delegate-{ticker}",
@@ -122,7 +124,7 @@ class AgentDelegator:
 
     async def _get_fund_agent(self):
         """Lazy-load the Mutual Fund Agent to avoid import cost at startup."""
-        if getattr(self, "_fund_agent", None) is None:
+        if self._fund_agent is None:
             from mutual_fund_agent.agent import MutualFundAgent
             self._fund_agent = MutualFundAgent()
         return self._fund_agent
@@ -134,6 +136,7 @@ class AgentDelegator:
         as_of_date: date | None = None,
         underlying_issuer: str | None = None,
         underlying_security: str | None = None,
+        api_key: str | None = None,
     ) -> dict:
         """Delegate fund analysis to the Mutual Fund Agent.
 
@@ -156,7 +159,7 @@ class AgentDelegator:
                 underlying_issuer=underlying_issuer,
                 underlying_security=underlying_security,
             )
-            resp = await agent.research(request)
+            resp = await agent.research(request, api_key=api_key)
 
             result = {
                 "fund_name": fund_name,

@@ -53,6 +53,7 @@ class PortfolioAgent:
         question: str,
         portfolio,
         price_fetcher=None,
+        api_key: str | None = None,
     ) -> dict:
         """Run a portfolio research query.
 
@@ -71,12 +72,16 @@ class PortfolioAgent:
             getattr(portfolio, 'position_count', 0),
         )
 
+        # A per-user key (when supplied) overrides the agent's default LLM.
+        llm = PortfolioLLM(api_key=api_key) if api_key else self._llm
+
         result = await run_portfolio_query(
             question=question,
             portfolio=portfolio,
-            llm=self._llm,
+            llm=llm,
             delegator=self._delegator,
             price_fetcher=price_fetcher,
+            api_key=api_key,
         )
 
         logger.info(

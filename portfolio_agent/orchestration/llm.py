@@ -87,6 +87,18 @@ COMPANY RESEARCH:
 Synthesize a clear answer for the investor."""
 
 
+class LLMError(Exception):
+    """An LLM call failed. Carries the provider's own message and HTTP status.
+
+    `status_code` is None for local problems (e.g. no API key configured).
+    """
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
 class PortfolioLLM:
     """LLM provider for the Portfolio Agent."""
 
@@ -104,9 +116,9 @@ class PortfolioLLM:
         return self._client is not None
 
     async def _call(self, system: str, user: str) -> dict:
+        """Call the model. Raises LLMError with OpenAI's own message on failure."""
         if not self._client:
-            logger.warning("LLM not available — no API key")
-            return {}
+            raise LLMError("No OpenAI API key is configured. Add your key in settings.")
 
         try:
             response = await self._client.chat.completions.create(
@@ -118,11 +130,19 @@ class PortfolioLLM:
                 response_format={"type": "json_object"},
                 temperature=0.1,
             )
-            content = response.choices[0].message.content or "{}"
-            return json.loads(content)
         except Exception as e:
-            logger.error("LLM call failed: %s", e)
-            return {}
+            # openai.APIStatusError exposes .status_code and .message.
+            message = getattr(e, "message", None) or str(e)
+            status = getattr(e, "status_code", None)
+            logger.error("LLM call failed (status=%s): %s", status, message)
+            raise LLMError(message, status) from e
+
+        content = response.choices[0].message.content or "{}"
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError as e:
+            logger.error("LLM returned invalid JSON: %s", e)
+            raise LLMError("OpenAI returned a response that was not valid JSON.") from e
 
     async def understand_and_plan(
         self,
@@ -170,14 +190,6 @@ class PortfolioLLM:
             calculation_results=calculation_results or "No calculations performed.",
             research_results=research_results or "No company research performed.",
         )
-        result = await self._call(SYNTHESIZE_SYSTEM, user_prompt)
-
-        if not result:
-            result = {
-                "answer": f"I received your question: '{question}'. However, I couldn't generate a detailed analysis at this time. Please check that the OPENAI_API_KEY is configured.",
-                "key_findings": [],
-                "risks_and_limitations": ["LLM synthesis unavailable"],
-                "follow_up_questions": [],
-            }
-
-        return result
+        # An empty result (call succeeded, nothing useful) lets the pipeline
+        # use its calculation-based fallback. Real failures raise LLMError.
+        return await self._call(SYNTHESIZE_SYSTEM, user_prompt)

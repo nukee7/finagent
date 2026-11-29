@@ -29,12 +29,12 @@ _agent: CompanyAgent | None = None
 _tools: ToolRegistry | None = None
 
 
-def _create_default_registry() -> ToolRegistry:
+def _create_default_registry(api_key: str | None = None) -> ToolRegistry:
     """Create a ToolRegistry, auto-detecting available providers.
 
     Real BSE India primary tools are always used (free, no key needed).
-    OpenAI LLM is used if OPENAI_API_KEY is set, otherwise stub LLM.
-    Remaining tools (identity, market_cap, claims, conflicts) use stubs.
+    OpenAI LLM is used if an api_key is supplied (preferred) or OPENAI_API_KEY
+    is set, otherwise the stub LLM. Remaining tools use stubs.
     """
     registry = create_stub_registry()
 
@@ -91,8 +91,8 @@ def _create_default_registry() -> ToolRegistry:
     except Exception as e:
         logger.warning("Failed to initialize secondary reporting tool, using stubs: %s", e)
 
-    # Upgrade to real OpenAI LLM if API key is available
-    api_key = os.getenv("OPENAI_API_KEY", "")
+    # Upgrade to real OpenAI LLM if a key is available (per-user key wins).
+    api_key = api_key or os.getenv("OPENAI_API_KEY", "")
     if api_key:
         try:
             from company_agent.tools.llm.openai_provider import OpenAILLMProvider

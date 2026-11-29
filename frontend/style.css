@@ -27,5 +27,7 @@
 .mode-option strong { font-size:.88rem; color:var(--ink); }
 .mode-option span { font-size:.74rem; color:var(--muted); }
 .mode-option.active { border-color:var(--green); background:var(--mint); box-shadow:0 0 0 2px rgba(23,95,69,.12); }
+.settings-actions { display:flex; gap:10px; margin-top:4px; }
+.settings-actions .button { flex:1; }
 .sr-only { height:1px; margin:-1px; overflow:hidden; position:absolute; width:1px; clip:rect(0,0,0,0); }
 @media (max-width:850px) { .dashboard { grid-template-columns:1fr; }.chat-panel { min-height:520px; }.chat-messages { min-height:250px; }.user-name { display:none; } } @media (max-width:540px) { .auth-page { padding:18px; }.auth-card { padding:28px 22px; }.topbar { padding:0 15px; }.topbar .button-quiet { font-size:.75rem; padding:7px 6px; }.dashboard { padding:18px 14px 32px; }.panel { padding:20px 16px; }.summary-grid { grid-template-columns:1fr; }.summary-grid>div { border-bottom:1px solid #dfe7dd; border-right:0; }.summary-grid>div:last-child { border-bottom:0; }.form-grid { grid-template-columns:1fr; }.position-values span { display:block; margin:5px 0 0; }.chat-form { grid-template-columns:1fr; }.chat-form .button { width:100%; } }

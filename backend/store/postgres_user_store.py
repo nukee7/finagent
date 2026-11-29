@@ -35,9 +35,14 @@ class PostgresUserStore:
                     name TEXT NOT NULL,
                     password_hash TEXT NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    is_active BOOLEAN NOT NULL DEFAULT TRUE
+                    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                    openai_key_encrypted TEXT
                 )
                 """
+            )
+            # Add the column for pre-existing tables (no-op if already present).
+            cursor.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS openai_key_encrypted TEXT"
             )
 
     @staticmethod
@@ -110,6 +115,31 @@ class PostgresUserStore:
             )
             row = cursor.fetchone()
         return self._to_user(row) if row else None
+
+    # --- per-user OpenAI key (stored encrypted) ---
+
+    def set_api_key(self, user_id: str, encrypted_key: str) -> None:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE users SET openai_key_encrypted = %s WHERE user_id = %s",
+                (encrypted_key, user_id),
+            )
+
+    def get_api_key(self, user_id: str) -> str | None:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT openai_key_encrypted FROM users WHERE user_id = %s",
+                (user_id,),
+            )
+            row = cursor.fetchone()
+        return row[0] if row and row[0] else None
+
+    def clear_api_key(self, user_id: str) -> None:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE users SET openai_key_encrypted = NULL WHERE user_id = %s",
+                (user_id,),
+            )
 
     def close(self) -> None:
         self._connection.close()

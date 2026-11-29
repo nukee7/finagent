@@ -221,6 +221,43 @@
     } catch (error) { showNotice("#modal-notice", error.message); }
   }
 
+  async function refreshKeyStatus() {
+    try {
+      const status = await request("/settings/openai-key");
+      $("#key-status").textContent = status.configured
+        ? `A key is saved (${status.masked}). Enter a new one to replace it.`
+        : "No key saved yet. Add one to use the research assistant.";
+    } catch (error) {
+      $("#key-status").textContent = error.message;
+    }
+  }
+
+  function openSettingsModal() {
+    $("#api-key-input").value = "";
+    clearNotice("#settings-notice");
+    $("#settings-modal").hidden = false;
+    refreshKeyStatus();
+  }
+
+  async function saveApiKey() {
+    const key = $("#api-key-input").value.trim();
+    if (!key) { showNotice("#settings-notice", "Enter a key first."); return; }
+    try {
+      await request("/settings/openai-key", { method: "PUT", body: JSON.stringify({ api_key: key }) });
+      $("#api-key-input").value = "";
+      showNotice("#settings-notice", "Key saved.", "success");
+      await refreshKeyStatus();
+    } catch (error) { showNotice("#settings-notice", error.message); }
+  }
+
+  async function clearApiKey() {
+    try {
+      await request("/settings/openai-key", { method: "DELETE" });
+      showNotice("#settings-notice", "Key removed.", "success");
+      await refreshKeyStatus();
+    } catch (error) { showNotice("#settings-notice", error.message); }
+  }
+
   function renderPortfolio(portfolio) {
     $("#holdings-list").innerHTML = portfolio.positions
       .map((p) => `<option value="${escapeHtml(p.ticker)}">${escapeHtml(p.name)}</option>`).join("");
@@ -330,6 +367,13 @@
     document.querySelectorAll(".mode-option").forEach((opt) =>
       opt.addEventListener("click", () => selectDraftMode(opt.dataset.mode)));
     $("#create-chat-button").addEventListener("click", createChat);
+
+    // Settings (API key) modal
+    $("#settings-button").addEventListener("click", openSettingsModal);
+    $("#close-settings-button").addEventListener("click", () => { $("#settings-modal").hidden = true; });
+    $("#settings-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) event.currentTarget.hidden = true; });
+    $("#save-key-button").addEventListener("click", saveApiKey);
+    $("#clear-key-button").addEventListener("click", clearApiKey);
 
     loadChats().catch((error) => showNotice("#portfolio-notice", error.message));
   }

@@ -43,7 +43,9 @@ class MutualFundAgent:
     def __init__(self, nav_tool: AmfiNavTool | None = None) -> None:
         self._nav = nav_tool or AmfiNavTool()
 
-    async def research(self, request: FundResearchRequest) -> FundResearchResponse:
+    async def research(
+        self, request: FundResearchRequest, api_key: str | None = None
+    ) -> FundResearchResponse:
         start = time.time()
         trace: list[str] = []
 
@@ -152,7 +154,7 @@ class MutualFundAgent:
         if request.underlying_issuer:
             log(f"Delegating underlying holding '{request.underlying_issuer}' to Company Agent")
             underlying_research.append(
-                await self._research_underlying(request)
+                await self._research_underlying(request, api_key=api_key)
             )
 
         status = WorkProductStatus.PARTIAL
@@ -177,7 +179,7 @@ class MutualFundAgent:
             processing_time_seconds=round(time.time() - start, 3),
         )
 
-    async def _research_underlying(self, request: FundResearchRequest) -> dict:
+    async def _research_underlying(self, request: FundResearchRequest, api_key: str | None = None) -> dict:
         """Delegate a named underlying holding to the Company Agent.
 
         Passes fund_underlying context per the responsibility contract; never
@@ -192,7 +194,7 @@ class MutualFundAgent:
             )
             from shared.domain.enums import InvocationContext, ResearchDepth
 
-            agent = CompanyAgent(tools=_create_default_registry())
+            agent = CompanyAgent(tools=_create_default_registry(api_key=api_key))
             year = date.today().year
             creq = CompanyResearchRequest(
                 request_id=f"{request.request_id}-underlying",

@@ -12,6 +12,7 @@
       <div class="topbar-actions">
         <span class="user-name" id="user-name"></span>
         <button class="button button-quiet" id="refresh-button" type="button">Refresh prices</button>
+        <button class="button button-quiet" id="settings-button" type="button">API key</button>
         <button class="button button-quiet" id="logout-button" type="button">Log out</button>
       </div>
     </header>
@@ -85,6 +86,22 @@
         </label>
         <div class="notice" id="modal-notice" role="alert" hidden></div>
         <button class="button button-primary" id="create-chat-button" type="button">Create chat</button>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="settings-modal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="form-title"><h2 id="settings-title">OpenAI API key</h2><button class="icon-button" id="close-settings-button" type="button" aria-label="Close">×</button></div>
+        <p class="muted modal-help">Your key is stored encrypted and used only to answer your questions. We never show it back to you.</p>
+        <p class="muted" id="key-status">Checking…</p>
+        <label class="field"><span>API key <em>(sk-…)</em></span>
+          <input id="api-key-input" type="password" autocomplete="off" placeholder="sk-...">
+        </label>
+        <div class="notice" id="settings-notice" role="alert" hidden></div>
+        <div class="settings-actions">
+          <button class="button button-primary" id="save-key-button" type="button">Save key</button>
+          <button class="button button-secondary" id="clear-key-button" type="button">Remove key</button>
+        </div>
       </div>
     </div>
     <script src="/app.js" defer></script>

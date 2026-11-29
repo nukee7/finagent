@@ -64,6 +64,16 @@ class AppState:
         except Exception as e:
             logger.warning("Price fetcher unavailable: %s", e)
 
+    def get_user_api_key(self, user_id: str) -> str | None:
+        """Return the user's decrypted OpenAI key, or None if not set."""
+        if not self.user_store:
+            return None
+        encrypted = self.user_store.get_api_key(user_id)
+        if not encrypted:
+            return None
+        from backend.auth.secrets import decrypt_secret
+        return decrypt_secret(encrypted)
+
     def shutdown(self) -> None:
         """Close database resources created at application startup."""
         for store in (self.user_store, self.chat_store):

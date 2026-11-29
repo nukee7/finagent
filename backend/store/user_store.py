@@ -12,6 +12,7 @@ class UserStore:
     def __init__(self) -> None:
         self._users: dict[str, User] = {}
         self._email_index: dict[str, str] = {}
+        self._api_keys: dict[str, str] = {}   # user_id -> encrypted key
 
     def sign_up(self, email: str, name: str, password: str) -> User:
         email_lower = email.lower().strip()
@@ -41,3 +42,14 @@ class UserStore:
 
     def get_user(self, user_id: str) -> User | None:
         return self._users.get(user_id)
+
+    # --- per-user OpenAI key (stored encrypted) ---
+
+    def set_api_key(self, user_id: str, encrypted_key: str) -> None:
+        self._api_keys[user_id] = encrypted_key
+
+    def get_api_key(self, user_id: str) -> str | None:
+        return self._api_keys.get(user_id)
+
+    def clear_api_key(self, user_id: str) -> None:
+        self._api_keys.pop(user_id, None)

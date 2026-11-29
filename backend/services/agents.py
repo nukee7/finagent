@@ -14,6 +14,7 @@ from datetime import date
 from fastapi import HTTPException
 
 from backend.api.state import app_state
+from portfolio_agent.orchestration.llm import LLMError
 
 _delegator = None
 
@@ -90,20 +91,52 @@ def _fund_answer(question: str, research: dict, elapsed: float) -> dict:
     return out
 
 
+def _llm_http_error(err: LLMError) -> HTTPException:
+    """Surface the provider's own message without triggering the frontend's
+    401 -> "session ended" logout (OpenAI uses 401 for a bad key)."""
+    status = err.status_code
+    if status is None or status in (401, 403):
+        code = 400
+    elif status == 429:
+        code = 429
+    else:
+        code = 502
+    return HTTPException(status_code=code, detail=f"OpenAI error: {err.message}")
+
+
 async def run_mode(mode: str, question: str, user_id: str, subject: str | None = None) -> dict:
+    """Dispatch a question to the agent for `mode` and return a normalized dict.
+
+    Provider errors (bad key, quota, ...) are returned as the provider's message.
+    """
+    try:
+        return await _run_mode(mode, question, user_id, subject)
+    except LLMError as err:
+        raise _llm_http_error(err) from err
+
+
+async def _run_mode(mode: str, question: str, user_id: str, subject: str | None = None) -> dict:
     """Dispatch a question to the agent for `mode` and return a normalized dict.
 
     mode == "portfolio"    -> Portfolio Agent (needs an existing portfolio)
     mode == "company"      -> Company Agent (subject = company, portfolio optional)
     mode == "mutual_fund"  -> Mutual Fund Agent (subject = fund, no portfolio needed)
     """
+    api_key = app_state.get_user_api_key(user_id)
+    # Portfolio and company modes use the LLM; fund mode only reads AMFI NAV data.
+    if mode in ("portfolio", "company") and not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="No OpenAI API key saved. Add your key under 'API key' first.",
+        )
+
     if mode == "mutual_fund":
         fund = (subject or "").strip()
         if not fund:
             raise HTTPException(status_code=422, detail="This chat needs a fund name or scheme code.")
         started = time.time()
         research = await _get_delegator().analyze_fund(
-            fund_name=fund, question=question, as_of_date=date.today(),
+            fund_name=fund, question=question, as_of_date=date.today(), api_key=api_key,
         )
         return _fund_answer(question, research, time.time() - started)
 
@@ -122,6 +155,7 @@ async def run_mode(mode: str, question: str, user_id: str, subject: str | None =
             question=question,
             period_scope=f"FY{date.today().year - 1}-FY{date.today().year}",
             invocation_context="direct_position" if held else "standalone_research",
+            api_key=api_key,
         )
         return _company_answer(question, research, time.time() - started)
 
@@ -136,7 +170,8 @@ async def run_mode(mode: str, question: str, user_id: str, subject: str | None =
         raise HTTPException(status_code=503, detail="Portfolio Agent not available")
 
     result = await app_state.portfolio_agent.query(
-        question=question, portfolio=portfolio, price_fetcher=app_state.price_fetcher,
+        question=question, portfolio=portfolio,
+        price_fetcher=app_state.price_fetcher, api_key=api_key,
     )
     out = _empty()
     out.update(

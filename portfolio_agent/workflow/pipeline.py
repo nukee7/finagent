@@ -157,6 +157,7 @@ async def run_portfolio_query(
     llm: PortfolioLLM,
     delegator: AgentDelegator,
     price_fetcher=None,
+    api_key: str | None = None,
 ) -> dict:
     """Execute the full portfolio query pipeline."""
     start = time.time()
@@ -234,6 +235,7 @@ async def run_portfolio_query(
                 name=name,
                 question=rq,
                 period_scope=period_scope,
+                api_key=api_key,
             )
             research_results.append(result)
             log("step_4", f"Research for {ticker}: {result.get('status', 'unknown')}")

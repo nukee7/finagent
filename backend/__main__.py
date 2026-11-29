@@ -3,6 +3,13 @@
 import uvicorn
 import logging
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Load the project-root .env before anything reads os.getenv.
+# Variables already set in the shell take precedence.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 

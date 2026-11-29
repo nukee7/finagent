@@ -8,7 +8,9 @@ The backend's only job here is:
 
 from __future__ import annotations
 
-from datetime import datetime
+import time
+from datetime import date, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -21,8 +23,18 @@ router = APIRouter()
 
 class QueryRequest(BaseModel):
     question: str = Field(
-        ..., description="Natural language question about your portfolio",
-        examples=["What are my top holdings?", "Tell me about Reliance"],
+        ..., min_length=1,
+        description="Natural language question",
+        examples=["What are my top holdings?", "What drives its revenue?"],
+    )
+    mode: Literal["portfolio", "company", "mutual_fund"] = Field(
+        default="portfolio",
+        description="Which agent to talk to. Chosen explicitly by the user.",
+    )
+    company: str | None = Field(
+        default=None,
+        description="Company name or ticker. Required when mode is 'company'.",
+        examples=["RELIANCE", "Infosys"],
     )
 
 
@@ -41,9 +53,117 @@ class QueryResponse(BaseModel):
     timestamp: str = ""
 
 
-@router.post("/query", response_model=QueryResponse, summary="Ask about your portfolio")
+_delegator = None
+
+
+def _get_delegator():
+    """One shared delegator so the Company Agent's tools are built only once."""
+    global _delegator
+    if _delegator is None:
+        from portfolio_agent.orchestration.delegator import AgentDelegator
+        _delegator = AgentDelegator()
+    return _delegator
+
+
+def _find_position(portfolio, text: str):
+    """Match free text to a held position by exact ticker or name (case-insensitive)."""
+    if not portfolio:
+        return None
+    needle = text.strip().lower()
+    for p in portfolio.positions:
+        if p.ticker.lower() == needle or p.name.lower() == needle:
+            return p
+    return None
+
+
+def _company_response(question: str, research: dict, elapsed: float) -> QueryResponse:
+    """Shape a Company Agent result into the common QueryResponse."""
+    parts: list[str] = []
+    if research.get("summary"):
+        parts.append(research["summary"])
+    if research.get("business_description"):
+        parts.append(research["business_description"])
+    if research.get("hypothesis"):
+        parts.append(f"Thesis: {research['hypothesis']}")
+    if research.get("bull_case"):
+        parts.append(f"Bull case: {research['bull_case']}")
+    if research.get("bear_case"):
+        parts.append(f"Bear case: {research['bear_case']}")
+    if research.get("market_cap"):
+        parts.append(f"Market cap class: {research['market_cap']}")
+
+    limitations = list(research.get("limitations") or [])
+    return QueryResponse(
+        question=question,
+        intent="company_research",
+        answer="\n\n".join(parts) or "No research could be produced for this company.",
+        key_findings=list(research.get("key_claims") or []),
+        risks_and_limitations=list(research.get("risks") or []) + limitations,
+        follow_up_questions=[],
+        research=[research],
+        processing_time_seconds=round(elapsed, 3),
+        timestamp=datetime.now().isoformat(),
+    )
+
+
+def _fund_response(question: str, research: dict, elapsed: float) -> QueryResponse:
+    """Shape a Mutual Fund Agent result into the common QueryResponse."""
+    parts: list[str] = []
+    if research.get("summary"):
+        parts.append(research["summary"])
+    if research.get("nav") is not None:
+        parts.append(f"Latest NAV: ₹{research['nav']} (as of {research.get('nav_date', 'n/a')})")
+    if research.get("category"):
+        parts.append(f"Category (inferred): {research['category']}")
+
+    return QueryResponse(
+        question=question,
+        intent="fund_analysis",
+        answer="\n\n".join(parts) or "No fund research could be produced.",
+        key_findings=list(research.get("key_claims") or []),
+        risks_and_limitations=list(research.get("limitations") or []),
+        follow_up_questions=[],
+        research=[research],
+        processing_time_seconds=round(elapsed, 3),
+        timestamp=datetime.now().isoformat(),
+    )
+
+
+@router.post("/query", response_model=QueryResponse, summary="Ask a question in the selected mode")
 async def query(body: QueryRequest, user: dict = Depends(get_current_user)) -> QueryResponse:
-    """Ask a natural language question. The Portfolio Agent handles all research."""
+    """Answer a question using the agent the user selected (no guessing)."""
+    if body.mode == "mutual_fund":
+        fund = (body.company or "").strip()
+        if not fund:
+            raise HTTPException(status_code=422, detail="Enter a fund name or scheme code.")
+        started = time.time()
+        research = await _get_delegator().analyze_fund(
+            fund_name=fund,
+            question=body.question,
+            as_of_date=date.today(),
+        )
+        return _fund_response(body.question, research, time.time() - started)
+
+    if body.mode == "company":
+        company = (body.company or "").strip()
+        if not company:
+            raise HTTPException(status_code=422, detail="Choose or enter a company for company research.")
+        if not app_state.company_agent:
+            raise HTTPException(status_code=503, detail="Company Agent not available")
+
+        portfolio = app_state.portfolio_store.get_portfolio(user["user_id"])
+        held = _find_position(portfolio, company)
+        started = time.time()
+
+        research = await _get_delegator().research_company(
+            ticker=held.ticker if held else company,
+            name=held.name if held else company,
+            question=body.question,
+            period_scope=f"FY{date.today().year - 1}-FY{date.today().year}",
+            invocation_context="direct_position" if held else "standalone_research",
+        )
+        return _company_response(body.question, research, time.time() - started)
+
     portfolio = app_state.portfolio_store.get_portfolio(user["user_id"])
     if not portfolio or not portfolio.positions:
         raise HTTPException(

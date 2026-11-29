@@ -43,7 +43,18 @@
         </form>
       </section>
       <section class="chat-panel panel">
-        <div class="section-heading"><div><p class="eyebrow">RESEARCH ASSISTANT</p><h2>Ask about your portfolio</h2></div></div>
+        <div class="section-heading"><div><p class="eyebrow">RESEARCH ASSISTANT</p><h2 id="chat-title">Ask about your portfolio</h2></div></div>
+        <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="Who do you want to talk to?">
+          <button type="button" class="mode-tab active" role="tab" aria-selected="true" data-mode="portfolio">Portfolio</button>
+          <button type="button" class="mode-tab" role="tab" aria-selected="false" data-mode="company">Company</button>
+          <button type="button" class="mode-tab" role="tab" aria-selected="false" data-mode="mutual_fund">Mutual fund</button>
+        </div>
+        <div class="company-picker" id="company-picker" hidden>
+          <label class="field"><span>Company <em>(pick a holding or type any company / ticker)</em></span>
+            <input id="company-input" list="holdings-list" placeholder="RELIANCE or Infosys" autocomplete="off">
+          </label>
+          <datalist id="holdings-list"></datalist>
+        </div>
         <div class="chat-messages" id="chat-messages" aria-live="polite">
           <div class="empty-chat"><span class="spark">✦</span><p>Ask a question to get a clear view of your holdings, allocation, or concentration.</p></div>
         </div>

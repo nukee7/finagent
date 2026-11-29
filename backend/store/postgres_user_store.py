@@ -1,12 +1,12 @@
-"""PostgreSQL-backed user storage for the Portfolio Agent."""
+"""PostgreSQL-backed user storage for the backend."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
 
-from portfolio_agent.auth.passwords import hash_password, verify_password
-from portfolio_agent.models.user import User
+from backend.auth.passwords import hash_password, verify_password
+from backend.models.user import User
 
 
 class PostgresUserStore:
@@ -18,7 +18,7 @@ class PostgresUserStore:
         except ImportError as exc:
             raise RuntimeError(
                 "DATABASE_URL is set, but the PostgreSQL driver is unavailable. "
-                "Install the Portfolio Agent requirements."
+                "Install the project requirements (psycopg[binary])."
             ) from exc
 
         self._psycopg = psycopg

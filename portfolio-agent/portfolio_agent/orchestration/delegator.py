@@ -120,15 +120,68 @@ class AgentDelegator:
                 "summary": f"Research delegation failed: {e}",
             }
 
-    async def analyze_fund(self, fund_id: str, fund_name: str, question: str) -> dict:
+    async def _get_fund_agent(self):
+        """Lazy-load the Mutual Fund Agent to avoid import cost at startup."""
+        if getattr(self, "_fund_agent", None) is None:
+            from mutual_fund_agent.agent import MutualFundAgent
+            self._fund_agent = MutualFundAgent()
+        return self._fund_agent
+
+    async def analyze_fund(
+        self,
+        fund_name: str,
+        question: str,
+        as_of_date: date | None = None,
+        underlying_issuer: str | None = None,
+        underlying_security: str | None = None,
+    ) -> dict:
         """Delegate fund analysis to the Mutual Fund Agent.
 
-        NOT YET IMPLEMENTED — returns a placeholder.
+        Returns a simplified dict for the Portfolio Agent, not the full work product.
         """
-        logger.info("Fund analysis requested for %s — not yet available", fund_name)
-        return {
-            "fund_id": fund_id,
-            "fund_name": fund_name,
-            "status": "unavailable",
-            "summary": "Mutual Fund Agent is not yet implemented. Fund-level analysis will be available in a future release.",
-        }
+        logger.info("Delegating fund analysis: %s", fund_name)
+        try:
+            from mutual_fund_agent.contracts import FundResearchRequest
+            from shared.domain.enums import InvocationContext, ResearchDepth
+
+            agent = await self._get_fund_agent()
+            request = FundResearchRequest(
+                request_id=f"portfolio-fund-{fund_name[:20]}",
+                research_question=question,
+                fund_candidate=fund_name,
+                requested_as_of=as_of_date or date.today(),
+                caller_context=f"Portfolio Agent delegation for fund holding: {fund_name}",
+                research_depth=ResearchDepth.STANDARD,
+                invocation_context=InvocationContext.FUND_UNDERLYING,
+                underlying_issuer=underlying_issuer,
+                underlying_security=underlying_security,
+            )
+            resp = await agent.research(request)
+
+            result = {
+                "fund_name": fund_name,
+                "status": resp.status.value,
+                "summary": resp.summary,
+                "claims_count": len(resp.claims),
+                "limitations": list(resp.limitations),
+            }
+            if resp.identity:
+                result["scheme_name"] = resp.identity.scheme_name
+                result["amc"] = resp.identity.amc
+                result["category"] = resp.identity.category
+            if resp.nav:
+                result["nav"] = resp.nav.nav
+                result["nav_date"] = resp.nav.nav_date
+            if resp.underlying_research:
+                result["underlying_research"] = resp.underlying_research
+            result["key_claims"] = [
+                f"({c.claim_type.value}) {c.statement}" for c in resp.claims[:5]
+            ]
+            return result
+        except Exception as e:
+            logger.error("Fund analysis delegation failed for %s: %s", fund_name, e)
+            return {
+                "fund_name": fund_name,
+                "status": "error",
+                "summary": f"Fund analysis delegation failed: {e}",
+            }

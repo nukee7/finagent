@@ -98,7 +98,66 @@
     return { text: `${change >= 0 ? "+" : "−"}${money.format(Math.abs(change))} (${change >= 0 ? "+" : ""}${percent.toFixed(1)}%)`, className: change >= 0 ? "positive" : "negative" };
   }
 
+  const modeConfig = {
+    portfolio: {
+      title: "Ask about your portfolio",
+      placeholder: "What would you like to know?",
+      pending: "Looking through your portfolio…",
+      empty: "Ask a question to get a clear view of your holdings, allocation, or concentration.",
+      suggestions: ["What are my top holdings?", "Am I concentrated?", "How is my portfolio performing?"],
+    },
+    company: {
+      title: "Research a company",
+      placeholder: "e.g. What drives its revenue, and what are the risks?",
+      pending: "Researching the company — this can take a minute…",
+      empty: "Choose a company above, then ask about its business, financials, risks, or thesis.",
+      suggestions: ["What does the company do and how does it make money?", "What are the key risks?", "Give me the bull and bear case"],
+      picker: { label: "Company <em>(pick a holding or type any company / ticker)</em>", placeholder: "RELIANCE or Infosys", holdings: true },
+    },
+    mutual_fund: {
+      title: "Research a mutual fund",
+      placeholder: "e.g. What is its latest NAV and category?",
+      pending: "Looking up the fund via AMFI…",
+      empty: "Enter a fund name or AMFI scheme code, then ask about its NAV or category.",
+      suggestions: ["What is the latest NAV?", "What category is this fund?", "Give me an overview of this fund"],
+      picker: { label: "Fund <em>(name or AMFI scheme code)</em>", placeholder: "e.g. HDFC Flexi Cap or 118989", holdings: false },
+    },
+  };
+  let currentMode = "portfolio";
+
+  function renderSuggestions() {
+    const box = $("#suggestions");
+    box.innerHTML = "<span>Try asking</span>" + modeConfig[currentMode].suggestions
+      .map((text) => `<button type="button">${escapeHtml(text)}</button>`).join("");
+    box.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => ask(button.textContent)));
+  }
+
+  function setMode(mode) {
+    currentMode = mode;
+    const config = modeConfig[mode];
+    document.querySelectorAll(".mode-tab").forEach((tab) => {
+      const active = tab.dataset.mode === mode;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+    });
+    const picker = config.picker;
+    $("#company-picker").hidden = !picker;
+    if (picker) {
+      $("#company-picker").querySelector(".field span").innerHTML = picker.label;
+      const input = $("#company-input");
+      input.placeholder = picker.placeholder;
+      input.setAttribute("list", picker.holdings ? "holdings-list" : "");
+      input.value = "";
+    }
+    $("#chat-title").textContent = config.title;
+    $("#question").placeholder = config.placeholder;
+    $("#chat-messages").innerHTML = `<div class="empty-chat"><span class="spark">✦</span><p>${escapeHtml(config.empty)}</p></div>`;
+    renderSuggestions();
+  }
+
   function renderPortfolio(portfolio) {
+    $("#holdings-list").innerHTML = portfolio.positions
+      .map((p) => `<option value="${escapeHtml(p.ticker)}">${escapeHtml(p.name)}</option>`).join("");
     $("#total-invested").textContent = money.format(portfolio.total_invested || 0);
     $("#total-current").textContent = portfolio.total_current_value == null ? "Awaiting price" : money.format(portfolio.total_current_value);
     const totalReturn = formatReturn(portfolio.total_invested, portfolio.total_current_value);
@@ -157,11 +216,20 @@
   async function ask(question) {
     const text = question.trim();
     if (!text) return;
-    appendMessage("user", `<p>${escapeHtml(text)}</p>`);
+    const payload = { question: text, mode: currentMode };
+    if (currentMode !== "portfolio") {
+      const subject = $("#company-input").value.trim();
+      const noun = currentMode === "mutual_fund" ? "a fund" : "a company";
+      if (!subject) { $("#company-input").focus(); showNotice("#portfolio-notice", `Choose or enter ${noun} first.`); return; }
+      clearNotice("#portfolio-notice");
+      payload.company = subject;
+    }
+    const label = currentMode !== "portfolio" ? `[${payload.company}] ` : "";
+    appendMessage("user", `<p>${escapeHtml(label + text)}</p>`);
     $("#question").value = "";
-    const pending = appendMessage("assistant pending", "<p>Looking through your portfolio…</p>");
+    const pending = appendMessage("assistant pending", `<p>${escapeHtml(modeConfig[currentMode].pending)}</p>`);
     try {
-      const result = await request("/query", { method: "POST", body: JSON.stringify({ question: text }) });
+      const result = await request("/query", { method: "POST", body: JSON.stringify(payload) });
       const findings = result.key_findings?.length ? `<ul>${result.key_findings.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : "";
       pending.className = "message assistant";
       pending.innerHTML = `<p>${escapeHtml(result.answer)}</p>${findings}`;
@@ -193,7 +261,8 @@
       finally { button.disabled = false; button.textContent = "Refresh prices"; }
     });
     $("#chat-form").addEventListener("submit", (event) => { event.preventDefault(); ask($("#question").value); });
-    document.querySelectorAll("#suggestions button").forEach((button) => button.addEventListener("click", () => ask(button.textContent)));
+    document.querySelectorAll(".mode-tab").forEach((tab) => tab.addEventListener("click", () => { if (!tab.disabled) setMode(tab.dataset.mode); }));
+    renderSuggestions();
   }
 
   document.addEventListener("DOMContentLoaded", () => document.body.classList.contains("auth-page") ? initAuth() : initPortfolio());

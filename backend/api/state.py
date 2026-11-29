@@ -17,22 +17,21 @@ class AppState:
         self.portfolio_store: PortfolioStore | None = None
         self.portfolio_agent = None   # PortfolioAgent instance
         self.company_agent = None     # CompanyAgent instance (for direct routing)
-        self.router = None            # QueryRouter instance
         self.price_fetcher = None     # GetCurrentPrice instance
 
     def initialize(self) -> None:
-        self.user_store = UserStore()
+        database_url = os.getenv("DATABASE_URL", "").strip()
+        if database_url:
+            from backend.store.postgres_user_store import PostgresUserStore
+
+            self.user_store = PostgresUserStore(database_url)
+            logger.info("Using PostgreSQL user store")
+        else:
+            self.user_store = UserStore()
+            logger.warning("DATABASE_URL is not set; user data will not persist after restart")
         self.portfolio_store = PortfolioStore()
 
         api_key = os.getenv("OPENAI_API_KEY")
-
-        # Initialize router
-        try:
-            from backend.router.query_router import QueryRouter
-            self.router = QueryRouter(api_key=api_key)
-            logger.info("Query router initialized")
-        except Exception as e:
-            logger.error("Failed to initialize router: %s", e)
 
         # Initialize Portfolio Agent (pure orchestration)
         try:
@@ -59,6 +58,11 @@ class AppState:
             logger.info("Using Yahoo Finance price fetcher")
         except Exception as e:
             logger.warning("Price fetcher unavailable: %s", e)
+
+    def shutdown(self) -> None:
+        """Close database resources created at application startup."""
+        if self.user_store and hasattr(self.user_store, "close"):
+            self.user_store.close()
 
 
 app_state = AppState()

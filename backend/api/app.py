@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app_state.initialize()
     logger.info("Backend initialized")
     yield
+    app_state.shutdown()
     logger.info("Backend shut down")
 
 

@@ -17,7 +17,7 @@ import os
 
 from openai import AsyncOpenAI
 
-from company_agent.tools.llm.base import (
+from tools.company_agent.llm.base import (
     LLMClaim,
     LLMCompanyOverview,
     LLMProvider,

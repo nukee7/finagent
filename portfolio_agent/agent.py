@@ -35,9 +35,10 @@ class PortfolioAgent:
     - Price fetching (receives prices already on the portfolio)
     """
 
-    def __init__(self, api_key: str | None = None) -> None:
+    def __init__(self, api_key: str | None = None, knowledge_store=None) -> None:
         self._llm = PortfolioLLM(api_key=api_key)
         self._delegator = AgentDelegator()
+        self._knowledge_store = knowledge_store
 
         logger.info(
             "PortfolioAgent initialized (LLM available: %s)",
@@ -82,6 +83,7 @@ class PortfolioAgent:
             delegator=self._delegator,
             price_fetcher=price_fetcher,
             api_key=api_key,
+            knowledge_store=self._knowledge_store,
         )
 
         logger.info(

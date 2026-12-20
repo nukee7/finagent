@@ -18,7 +18,7 @@ from shared.domain.identity import (
     IssuerIdentity,
     SecurityIdentity,
 )
-from shared.tools.identity import ResolveIssuerSecurity
+from tools.shared.identity import ResolveIssuerSecurity
 
 logger = logging.getLogger(__name__)
 

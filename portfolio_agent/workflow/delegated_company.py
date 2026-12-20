@@ -1,10 +1,10 @@
-"""Delegated company workflow — owned by the Portfolio Agent.
+"""Delegated company research workflow — owned by the Portfolio Agent.
 
-When the Portfolio Agent needs research on a held company, it runs this
-workflow instead of the full Company Agent pipeline. It reuses the Company
-Agent's tools and tool-only steps (imported, never modified) and replaces the
-two LLM calls (plan + synthesis) with ONE call that writes a brief shaped for
-the Portfolio Agent's final synthesis.
+When the Portfolio Agent needs research on a held company, it gathers sourced
+facts into the portfolio query's shared knowledge base. It reuses Company
+Agent tools and deterministic retrieval steps, but it does not plan, infer, or
+write a company-level answer. The Portfolio Agent is the sole planner and
+interpreter for the complete portfolio context.
 
 Steps:
   1. Identity resolution            (Company Agent tool step)
@@ -14,24 +14,16 @@ Steps:
   5. Secondary reporting            (Company Agent tool step)
   6. Extract evidence               (Company Agent tool step)
   7. Conflicts + valuation context  (tools)
-  8. Company brief                  (the ONE LLM call)
-  9. Check evidence citations       (deterministic)
-
-The brief is built around the user's holding (weight, P&L, sector) so the
-Portfolio Agent can say "your largest position faces X", not just "X exists".
+  8. Return ranked, attributable evidence as a knowledge artifact
 """
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import re
 import time
 from dataclasses import dataclass
 from datetime import date
-
-from openai import AsyncOpenAI
 
 from company_agent.contracts.request import AuthorizedSources, CompanyResearchRequest
 from company_agent.workflow.context import WorkflowContext
@@ -53,10 +45,9 @@ from shared.domain.enums import (
 
 logger = logging.getLogger(__name__)
 
-# Caps keep the one LLM call small and the brief compact.
+# Caps keep collected evidence compact for the portfolio brain.
 MAX_EVIDENCE_TO_LLM = 12
 MAX_EXCERPT_CHARS = 600
-MAX_POINTS_PER_LIST = 5
 
 _PRIMARY_TIERS = (
     SourceTier.PRIMARY_FILING,
@@ -99,49 +90,6 @@ class HoldingContext:
         return ", ".join(parts)
 
 
-BRIEF_SYSTEM = """You are a company research analyst writing a brief for a portfolio analyst.
-The portfolio analyst will combine your brief with the investor's whole portfolio, so:
-- Answer the investor's question for THIS company, using only the evidence provided.
-- Relate findings to the investor's holding (weight, P&L, sector) where the evidence allows.
-- Every factual point must cite evidence IDs from the EVIDENCE list. If no evidence supports a point, leave it out.
-- Separate facts from your inferences. Mark inferences with "kind": "inference".
-- Do NOT do arithmetic beyond what the evidence states. Do NOT invent numbers.
-- Do NOT give buy/sell/hold advice.
-- Keep each list to at most 5 items. Be specific and short.
-
-Respond ONLY with valid JSON:
-{
-  "headline": "one sentence: the most important thing about this company for the question",
-  "answer_for_question": "2-4 sentences answering the question for this company",
-  "business_summary": "what the company does and how it earns revenue",
-  "key_points": [
-    {"point": "...", "kind": "fact|inference", "evidence_ids": ["ev_..."], "period": "FY2025"}
-  ],
-  "bull_case": "evidence-backed upside",
-  "bear_case": "evidence-backed downside",
-  "risks": ["specific risk"],
-  "catalysts": ["upcoming event or trigger"],
-  "position_relevance": "why this matters given the investor's holding (size, P&L, sector), no advice",
-  "watch_items": ["what to monitor next"],
-  "confidence": "high|medium|low",
-  "limitations": ["evidence gaps for this question"]
-}"""
-
-BRIEF_USER = """INVESTOR QUESTION: "{question}"
-
-HOLDING: {holding}
-
-COMPANY: {issuer} ({security})
-MARKET CAP: {market_cap}
-PERIOD: {period}
-VALUATION CONTEXT: {valuation}
-
-EVIDENCE:
-{evidence}
-
-Write the brief."""
-
-
 def _keywords(question: str, issuer: str) -> str:
     """Question words minus stopwords and the company's own name."""
     name_words = {w.lower() for w in re.findall(r"\w+", issuer)}
@@ -167,71 +115,11 @@ def _rank_evidence(records) -> list:
     return (primary + rest)[:MAX_EVIDENCE_TO_LLM]
 
 
-def _evidence_block(records) -> str:
-    lines = []
-    for r in records:
-        excerpt = (r.excerpt or "").strip().replace("\n", " ")[:MAX_EXCERPT_CHARS]
-        lines.append(
-            f"[{r.evidence_id}] {r.source.title} | {r.source.source_tier.value} | "
-            f"{r.applicable_period or 'n/a'}\n  \"{excerpt}\""
-        )
-    return "\n".join(lines) or "[No evidence available]"
-
-
-def _check_citations(brief: dict, valid_ids: set[str]) -> list[str]:
-    """Drop unknown evidence IDs; drop 'fact' points left with no valid citation."""
-    issues: list[str] = []
-    kept = []
-    for p in brief.get("key_points") or []:
-        if not isinstance(p, dict) or not p.get("point"):
-            continue
-        cited = [e for e in (p.get("evidence_ids") or []) if e in valid_ids]
-        if len(cited) != len(p.get("evidence_ids") or []):
-            issues.append("Brief cited evidence IDs that were not provided; they were removed.")
-        p["evidence_ids"] = cited
-        if p.get("kind", "fact") == "fact" and not cited:
-            issues.append(f"Dropped uncited fact: {p['point'][:80]}")
-            continue
-        kept.append(p)
-    brief["key_points"] = kept[:MAX_POINTS_PER_LIST]
-    for key in ("risks", "catalysts", "watch_items", "limitations"):
-        brief[key] = [str(x) for x in (brief.get(key) or [])][:MAX_POINTS_PER_LIST]
-    return sorted(set(issues))
-
-
-def _fallback_brief(records) -> dict:
-    """No LLM output: hand the Portfolio Agent the top excerpts as facts."""
-    return {
-        "headline": "",
-        "answer_for_question": "",
-        "business_summary": "",
-        "key_points": [
-            {
-                "point": (r.excerpt or "")[:300],
-                "kind": "fact",
-                "evidence_ids": [r.evidence_id],
-                "period": r.applicable_period,
-            }
-            for r in records[:MAX_POINTS_PER_LIST]
-        ],
-        "bull_case": "", "bear_case": "",
-        "risks": [], "catalysts": [], "position_relevance": "",
-        "watch_items": [], "confidence": "low", "limitations": [],
-    }
-
-
 class DelegatedCompanyWorkflow:
-    """One-LLM-call company brief for the Portfolio Agent."""
+    """Tool-only company research collector for the Portfolio Agent."""
 
     def __init__(self, tools, api_key: str | None = None) -> None:
         self._tools = tools
-        key = api_key or os.getenv("OPENAI_API_KEY", "")
-        self._client = AsyncOpenAI(api_key=key) if key else None
-        self._model = (
-            os.getenv("LLM_MODEL_DELEGATED_COMPANY")
-            or os.getenv("LLM_MODEL_HEAVY")
-            or "gpt-3.5-turbo"
-        )
 
     async def run(
         self,
@@ -242,7 +130,7 @@ class DelegatedCompanyWorkflow:
     ) -> dict:
         start = time.time()
         request = CompanyResearchRequest(
-            request_id=f"portfolio-brief-{holding.ticker}",
+            request_id=f"portfolio-research-{holding.ticker}",
             invocation_context=InvocationContext.DIRECT_POSITION,
             research_question=question,
             issuer_candidate=holding.name,
@@ -251,7 +139,7 @@ class DelegatedCompanyWorkflow:
             requested_as_of=as_of_date or date.today(),
             period_scope=period_scope,
             authorized_sources=AuthorizedSources(),
-            caller_context=f"Portfolio Agent brief for held position: {holding.as_text()}",
+            caller_context=f"Portfolio Agent research collection for held position: {holding.as_text()}",
             research_depth=ResearchDepth.STANDARD,
             market_cap_policy_version="v1.0",
         )
@@ -284,29 +172,24 @@ class DelegatedCompanyWorkflow:
         await self._conflicts(ctx, issuer)
         valuation = await self._valuation(ctx, issuer)
 
-        # --- Step 8: the one LLM call ---
+        # --- Step 8: return ranked evidence; no delegated LLM or synthesis ---
         evidence = _rank_evidence(ctx.evidence_records)
-        brief = None
-        if evidence and self._client:
-            brief = await self._write_brief(ctx, holding, issuer, question, evidence, valuation)
-        elif not evidence:
-            ctx.add_limitation("No evidence retrieved; brief not written")
+        if not evidence:
+            ctx.add_limitation("No evidence retrieved")
             ctx.status = WorkProductStatus.PARTIAL
-        else:
-            ctx.add_limitation("No OpenAI key available; brief built from raw excerpts")
-
-        if brief is None and evidence:
-            brief = _fallback_brief(evidence)
-            ctx.status = WorkProductStatus.PARTIAL
-
-        # --- Step 9: citation check (deterministic) ---
-        if brief is not None:
-            for issue in _check_citations(brief, {r.evidence_id for r in evidence}):
-                ctx.add_limitation(issue)
-
-        out = self._result(holding, ctx, issuer, brief=brief, start=start)
+        out = self._result(holding, ctx, issuer, brief=None, start=start)
         out["valuation"] = valuation
         out["sources"] = sorted({r.source.title for r in evidence})[:8]
+        out["evidence"] = [
+            {
+                "evidence_id": record.evidence_id,
+                "source_title": record.source.title,
+                "source_tier": record.source.source_tier.value,
+                "applicable_period": record.applicable_period,
+                "excerpt": (record.excerpt or "")[:MAX_EXCERPT_CHARS],
+            }
+            for record in evidence
+        ]
         return out
 
     @staticmethod
@@ -342,41 +225,6 @@ class DelegatedCompanyWorkflow:
             ctx.log("valuation", f"Valuation context unavailable: {e}")
         return None
 
-    async def _write_brief(self, ctx, holding, issuer, question, evidence, valuation) -> dict | None:
-        mc = ctx.market_cap
-        market_cap = (
-            f"{mc.classification.value} ({mc.market_cap_value} {mc.currency})"
-            if mc and mc.classification != MarketCapClassification.UNKNOWN else "unknown"
-        )
-        user = BRIEF_USER.format(
-            question=question,
-            holding=holding.as_text(),
-            issuer=issuer,
-            security=holding.ticker,
-            market_cap=market_cap,
-            period=ctx.request.period_scope,
-            valuation=valuation or "not available",
-            evidence=_evidence_block(evidence),
-        )
-        try:
-            resp = await self._client.chat.completions.create(
-                model=self._model,
-                messages=[
-                    {"role": "system", "content": BRIEF_SYSTEM},
-                    {"role": "user", "content": user},
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.1,
-            )
-            data = json.loads(resp.choices[0].message.content or "{}")
-            return data if isinstance(data, dict) and data else None
-        except Exception as e:
-            # Never log the key; the provider message does not contain it.
-            message = getattr(e, "message", None) or str(e)
-            logger.error("Delegated company brief failed for %s: %s", holding.ticker, message)
-            ctx.add_limitation(f"Company brief LLM call failed: {message}")
-            return None
-
     @staticmethod
     def _result(holding: HoldingContext, ctx: WorkflowContext, issuer: str, brief, start: float) -> dict:
         mc = ctx.market_cap
@@ -400,5 +248,5 @@ class DelegatedCompanyWorkflow:
         elif brief and brief.get("headline"):
             out["summary"] = brief["headline"]
         else:
-            out["summary"] = f"Brief for {issuer}: {ctx.status.value}"
+            out["summary"] = f"Research collection for {issuer}: {ctx.status.value}"
         return out

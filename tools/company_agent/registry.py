@@ -5,19 +5,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 # Shared tools
-from shared.tools.identity import ResolveIssuerSecurity
-from shared.tools.market_cap import GetMarketCapClassification
-from shared.tools.claims import FindSourceConflicts, ValidateClaims
+from tools.shared.identity import ResolveIssuerSecurity
+from tools.shared.market_cap import GetMarketCapClassification
+from tools.shared.claims import FindSourceConflicts, ValidateClaims
 
 # Agent-specific tools
-from company_agent.tools.base import (
+from tools.company_agent.base import (
     ExtractEvidence,
     GetValuationContext,
     RetrieveSourceRecord,
     SearchPrimarySources,
     SearchSecondarySources,
 )
-from company_agent.tools.llm.base import LLMProvider
+from tools.company_agent.llm.base import LLMProvider
 
 
 @dataclass

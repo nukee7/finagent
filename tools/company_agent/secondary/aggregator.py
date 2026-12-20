@@ -25,7 +25,7 @@ import httpx
 
 from shared.domain.enums import SourceTier
 from shared.domain.evidence import EvidenceRecord, SourceMetadata
-from company_agent.tools.base import SearchSecondarySources, GetValuationContext
+from tools.company_agent.base import SearchSecondarySources, GetValuationContext
 
 logger = logging.getLogger(__name__)
 

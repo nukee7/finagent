@@ -2,7 +2,7 @@
 
 Two calls:
 1. understand_and_plan — parse user query, classify intent, build execution plan
-2. synthesize_answer — combine calculations + delegated results into user-facing answer
+2. synthesize_answer — interpret the shared portfolio knowledge base for the user
 
 Uses OpenAI GPT-3.5-turbo by default. Same provider pattern as Company Agent.
 """
@@ -58,18 +58,16 @@ PORTFOLIO ({position_count} positions, invested: ₹{total_invested}):
 What is the user asking, and what do we need to do?"""
 
 SYNTHESIZE_SYSTEM = """You are a portfolio research analyst presenting findings to an investor.
-Given the user's question, their portfolio, calculation results, and any company research, produce a clear answer.
+Given the user's question, their portfolio, and the shared portfolio knowledge base, produce a clear answer.
 
 Rules:
 - Start with a direct answer to the question
 - Cite specific numbers from calculations (don't make up numbers)
-- Reference company research findings when relevant
-- Company research arrives as briefs tied to the investor's holding: use "answer_for_question",
-  "key_points", "bull_case"/"bear_case", "risks" and "position_relevance", and connect them to the
-  holding's weight and P&L. Only state company facts that appear in a brief.
-- Fund briefs ("kind": "fund") carry NAV, the position's value at NAV and P&L. Fund holdings, sector mix
-  and returns are not available: say so if the question needs them, never estimate them
-- If a brief's status is partial, error, blocked or needs_review, say what is missing instead of filling the gap
+- Use only calculation results and sourced company evidence or fund facts in the knowledge base.
+- Company artifacts contain evidence excerpts with IDs; cite their source titles in prose when relevant.
+- Fund artifacts contain AMFI NAV and deterministic position facts. Holdings, sector mix and returns are not
+  available unless explicitly present: say so rather than estimating them.
+- If an artifact's status is partial, error, blocked or needs_review, say what is missing instead of filling the gap.
 - Mention limitations and data freshness
 - Do NOT give buy/sell/hold advice
 - Use INR (₹) for Indian market values
@@ -88,11 +86,8 @@ SYNTHESIZE_USER = """USER QUESTION: "{question}"
 PORTFOLIO:
 {portfolio_summary}
 
-CALCULATION RESULTS:
-{calculation_results}
-
-DELEGATED RESEARCH (company and fund briefs):
-{research_results}
+SHARED PORTFOLIO KNOWLEDGE BASE:
+{knowledge_base}
 
 Synthesize a clear answer for the investor."""
 
@@ -190,15 +185,13 @@ class PortfolioLLM:
         self,
         question: str,
         portfolio_summary: str,
-        calculation_results: str,
-        research_results: str,
+        knowledge_base: str,
     ) -> dict:
         """LLM call #2 — synthesize everything into user-facing answer."""
         user_prompt = SYNTHESIZE_USER.format(
             question=question,
             portfolio_summary=portfolio_summary,
-            calculation_results=calculation_results or "No calculations performed.",
-            research_results=research_results or "No delegated research performed.",
+            knowledge_base=knowledge_base or "No knowledge-base context is available.",
         )
         # An empty result (call succeeded, nothing useful) lets the pipeline
         # use its calculation-based fallback. Real failures raise LLMError.

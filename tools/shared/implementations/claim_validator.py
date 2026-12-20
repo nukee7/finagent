@@ -17,8 +17,8 @@ import logging
 from shared.domain.claims import Claim
 from shared.domain.enums import ClaimStatus, ClaimType
 from shared.domain.evidence import EvidenceRecord
-from shared.tools.claims import ValidateClaims
-from shared.tools.results import ClaimValidationResult
+from tools.shared.claims import ValidateClaims
+from tools.shared.results import ClaimValidationResult
 
 logger = logging.getLogger(__name__)
 

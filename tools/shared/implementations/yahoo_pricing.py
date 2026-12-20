@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from shared.tools.pricing import GetCurrentPrice, PriceResult
+from tools.shared.pricing import GetCurrentPrice, PriceResult
 
 logger = logging.getLogger(__name__)
 

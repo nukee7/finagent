@@ -1,10 +1,10 @@
 """Portfolio Agent pipeline.
 
 Steps:
-  1. Load portfolio context + refresh prices
+  1. Create shared portfolio knowledge base + refresh prices
   2. Understand + Plan (LLM call #1)
   3. Run calculations (deterministic)
-  4. Delegate to specialists (Company Agent)
+  4. Delegate tool-only research collection
   5. Synthesize answer (LLM call #2, with fallback)
   6. Build response
 
@@ -19,11 +19,15 @@ import logging
 import time
 from datetime import date
 
-from portfolio_agent.models.portfolio import Portfolio
-from portfolio_agent.orchestration.llm import PortfolioLLM
-from portfolio_agent.orchestration.calculations import calculate_allocation, calculate_concentration
+from portfolio_agent.knowledge_base import PortfolioKnowledgeBase
+from portfolio_agent.knowledge_store import artifact_expiry
+from portfolio_agent.models.portfolio import Portfolio, PositionType
+from portfolio_agent.orchestration.calculations import (
+    calculate_allocation,
+    calculate_concentration,
+)
 from portfolio_agent.orchestration.delegator import AgentDelegator
-from portfolio_agent.models.portfolio import PositionType
+from portfolio_agent.orchestration.llm import PortfolioLLM
 from portfolio_agent.workflow.delegated_company import HoldingContext
 from portfolio_agent.workflow.delegated_fund import FundHoldingContext
 
@@ -246,6 +250,7 @@ async def run_portfolio_query(
     delegator: AgentDelegator,
     price_fetcher=None,
     api_key: str | None = None,
+    knowledge_store=None,
 ) -> dict:
     """Execute the full portfolio query pipeline."""
     start = time.time()
@@ -256,7 +261,8 @@ async def run_portfolio_query(
         trace.append(entry)
         logger.info(entry)
 
-    # --- Step 1: Load portfolio context + auto-refresh prices ---
+    # --- Step 1: Load the shared portfolio knowledge base + refresh prices ---
+    knowledge_base = PortfolioKnowledgeBase()
     log("step_1", f"Portfolio loaded: {portfolio.position_count} positions, ₹{portfolio.total_invested:,.0f} invested")
 
     if price_fetcher:
@@ -267,6 +273,13 @@ async def run_portfolio_query(
                 log("step_1", f"Current value: ₹{portfolio.total_current_value:,.0f}")
 
     summary_text = _portfolio_summary(portfolio)
+    knowledge_base.set_portfolio_snapshot({
+        "summary": summary_text,
+        "position_count": portfolio.position_count,
+        "total_invested": portfolio.total_invested,
+        "total_current_value": portfolio.total_current_value,
+        "as_of": str(portfolio.as_of),
+    })
 
     # --- Step 2: Understand + Plan (LLM #1) ---
     log("step_2", "Understanding query and planning execution")
@@ -292,17 +305,19 @@ async def run_portfolio_query(
 
     # Always run allocation — it's cheap and the synthesis always benefits from it
     calc_results["allocation"] = calculate_allocation(portfolio)
+    knowledge_base.add_calculation("allocation", calc_results["allocation"])
     log("step_3", f"Allocation calculated: {calc_results['allocation']['position_count']} positions")
 
     if needs_calc:
         calc_types = plan.get("calculation_types", [])
         if "concentration" in calc_types:
             calc_results["concentration"] = calculate_concentration(portfolio)
+            knowledge_base.add_calculation("concentration", calc_results["concentration"])
             log("step_3", f"Concentration: {calc_results['concentration']['concentration_level']}")
     else:
         log("step_3", "Only allocation calculated (always-on)")
 
-    # --- Step 4: Delegate to specialists ---
+    # --- Step 4: Reuse fresh context, then collect only missing/stale research ---
     research_results: list[dict] = []
 
     fund_targets = plan.get("fund_analysis_targets", []) if plan.get("needs_fund_analysis") else []
@@ -319,55 +334,73 @@ async def run_portfolio_query(
         tasks, labels = [], []
         for target in company_targets:
             holding = _holding_context(portfolio, target)
-            log("step_4", f"Delegating company brief: {holding.ticker} ({holding.name})")
-            tasks.append(delegator.company_brief(
-                holding=holding,
-                question=target.get("question") or question,
-                period_scope=period_scope,
-                api_key=api_key,
-            ))
-            labels.append(("company", holding.ticker))
+            cached = knowledge_store.get_fresh_artifact(
+                portfolio.portfolio_id, "company", holding.ticker,
+            ) if knowledge_store else None
+            if cached:
+                cached["kind"] = "company"
+                research_results.append(cached)
+                knowledge_base.add_research_artifact(cached)
+                log("step_4", f"Reused fresh company context: {holding.ticker}")
+            else:
+                log("step_4", f"Collecting company research: {holding.ticker} ({holding.name})")
+                tasks.append(delegator.collect_company_research(
+                    holding=holding,
+                    question=target.get("question") or question,
+                    period_scope=period_scope,
+                    api_key=api_key,
+                ))
+                labels.append(("company", holding.ticker))
         for target in fund_targets:
             holding = _fund_holding_context(portfolio, target)
-            log("step_4", f"Delegating fund brief: {holding.name}")
-            tasks.append(delegator.fund_brief(
-                holding=holding,
-                question=target.get("question") or question,
-                api_key=api_key,
-            ))
-            labels.append(("fund", holding.ticker))
+            cached = knowledge_store.get_fresh_artifact(
+                portfolio.portfolio_id, "fund", holding.ticker,
+            ) if knowledge_store else None
+            if cached:
+                cached["kind"] = "fund"
+                research_results.append(cached)
+                knowledge_base.add_research_artifact(cached)
+                log("step_4", f"Reused fresh fund context: {holding.ticker}")
+            else:
+                log("step_4", f"Collecting fund research: {holding.name}")
+                tasks.append(delegator.collect_fund_research(
+                    holding=holding,
+                    question=target.get("question") or question,
+                    api_key=api_key,
+                ))
+                labels.append(("fund", holding.ticker))
 
         # Concurrent: one slow or failing target does not block the others.
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
         for (kind, ticker), result in zip(labels, results):
             if isinstance(result, BaseException):
                 result = {
                     "kind": kind,
                     "ticker": ticker,
                     "status": "error",
-                    "summary": f"{kind.title()} brief failed: {result}",
+                    "summary": f"{kind.title()} research collection failed: {result}",
                 }
             result.setdefault("kind", kind)
             research_results.append(result)
-            log("step_4", f"{kind.title()} brief for {ticker}: {result.get('status', 'unknown')}")
+            knowledge_base.add_research_artifact(result)
+            if knowledge_store and result.get("status") != "error":
+                knowledge_store.save_artifact(
+                    portfolio.portfolio_id, kind, ticker, result, artifact_expiry(kind),
+                )
+            log("step_4", f"{kind.title()} research collection for {ticker}: {result.get('status', 'unknown')}")
     else:
         log("step_4", "No delegation needed")
 
     # --- Step 5: Synthesize answer (LLM #2 with fallback) ---
     log("step_5", "Synthesizing answer")
 
-    calc_text = json.dumps(calc_results, indent=2, default=str) if calc_results else ""
-    research_text = (
-        json.dumps(research_results, ensure_ascii=False, separators=(",", ":"), default=str)
-        if research_results else ""
-    )
+    shared_context = json.dumps(knowledge_base.as_dict(), ensure_ascii=False, default=str)
 
     if llm.is_available:
         synthesis = await llm.synthesize_answer(
             question=question,
             portfolio_summary=summary_text,
-            calculation_results=calc_text,
-            research_results=research_text,
+            knowledge_base=shared_context,
         )
         if not synthesis.get("answer"):
             synthesis = _build_fallback_answer(question, portfolio, calc_results)
@@ -392,6 +425,7 @@ async def run_portfolio_query(
         "follow_up_questions": synthesis.get("follow_up_questions", []),
         "calculations": calc_results,
         "research": research_results,
+        "knowledge_base": knowledge_base.as_dict(),
         "portfolio_snapshot": {
             "position_count": portfolio.position_count,
             "total_invested": portfolio.total_invested,

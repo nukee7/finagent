@@ -17,7 +17,7 @@ from shared.domain.enums import WorkProductStatus
 from shared.domain.evidence import EvidenceRecord, SourceMetadata
 from shared.domain.identity import IdentityResolution
 from shared.domain.market_cap import MarketCapResult
-from company_agent.tools.registry import ToolRegistry
+from tools.company_agent.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 

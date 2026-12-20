@@ -20,7 +20,7 @@ from test.company_agent.stubs import create_stub_registry
 
 
 def _create_live_registry():
-    from company_agent.tools.llm.openai_provider import OpenAILLMProvider
+    from tools.company_agent.llm.openai_provider import OpenAILLMProvider
     api_key = os.getenv("OPENAI_API_KEY", "")
     if not api_key:
         print("ERROR: OPENAI_API_KEY not set.")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from company_agent.tools.llm.base import (
+from tools.company_agent.llm.base import (
     LLMClaim, LLMCompanyOverview, LLMProvider,
     LLMResearchPlan, LLMSynthesisResult, LLMThesis,
 )

@@ -12,15 +12,15 @@ from shared.domain.identity import (
     ExchangeListing, IdentityResolution, IssuerIdentity, SecurityIdentity,
 )
 from shared.domain.market_cap import MarketCapResult
-from shared.tools.identity import ResolveIssuerSecurity
-from shared.tools.market_cap import GetMarketCapClassification
-from shared.tools.claims import FindSourceConflicts, ValidateClaims
-from shared.tools.results import ClaimValidationResult, ConflictResult
-from company_agent.tools.base import (
+from tools.shared.identity import ResolveIssuerSecurity
+from tools.shared.market_cap import GetMarketCapClassification
+from tools.shared.claims import FindSourceConflicts, ValidateClaims
+from tools.shared.results import ClaimValidationResult, ConflictResult
+from tools.company_agent.base import (
     ExtractEvidence, GetValuationContext, RetrieveSourceRecord,
     SearchPrimarySources, SearchSecondarySources, SourceSearchResult,
 )
-from company_agent.tools.registry import ToolRegistry
+from tools.company_agent.registry import ToolRegistry
 from test.company_agent.stub_llm import StubLLMProvider
 
 

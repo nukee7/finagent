@@ -17,7 +17,7 @@ import logging
 from company_agent.contracts.request import CompanyResearchRequest
 from company_agent.contracts.response import CompanyResearchResponse
 from shared.domain.enums import WorkProductStatus
-from company_agent.tools.registry import ToolRegistry
+from tools.company_agent.registry import ToolRegistry
 from company_agent.workflow.context import WorkflowContext
 from company_agent.workflow.pipeline import ResearchPipeline
 
@@ -28,7 +28,7 @@ class CompanyAgent:
     """Evidence-based company and stock research specialist.
 
     Usage:
-        from company_agent.tools.stubs import create_stub_registry
+        from tools.company_agent.stubs import create_stub_registry
 
         agent = CompanyAgent(tools=create_stub_registry())
         response = await agent.research(request)

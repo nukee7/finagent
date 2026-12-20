@@ -1,19 +1,19 @@
 """Tool interfaces and registry for the Company Agent."""
 
 # Shared tools (re-exported for convenience)
-from shared.tools.identity import ResolveIssuerSecurity
-from shared.tools.market_cap import GetMarketCapClassification
-from shared.tools.claims import FindSourceConflicts, ValidateClaims
+from tools.shared.identity import ResolveIssuerSecurity
+from tools.shared.market_cap import GetMarketCapClassification
+from tools.shared.claims import FindSourceConflicts, ValidateClaims
 
 # Agent-specific tools
-from company_agent.tools.base import (
+from tools.company_agent.base import (
     SearchPrimarySources,
     RetrieveSourceRecord,
     ExtractEvidence,
     GetValuationContext,
     SourceSearchResult,
 )
-from company_agent.tools.registry import ToolRegistry
+from tools.company_agent.registry import ToolRegistry
 
 __all__ = [
     "ResolveIssuerSecurity",

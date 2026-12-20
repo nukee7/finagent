@@ -27,8 +27,8 @@ import re
 import uuid
 
 from shared.domain.evidence import EvidenceRecord, SourceMetadata
-from company_agent.tools.base import ExtractEvidence
-from company_agent.tools.primary.text_store import FilingTextStore
+from tools.company_agent.base import ExtractEvidence
+from tools.company_agent.primary.text_store import FilingTextStore
 
 logger = logging.getLogger(__name__)
 

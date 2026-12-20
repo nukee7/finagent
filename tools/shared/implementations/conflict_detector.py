@@ -13,8 +13,8 @@ import logging
 import re
 
 from shared.domain.evidence import EvidenceRecord
-from shared.tools.claims import FindSourceConflicts
-from shared.tools.results import ConflictResult
+from tools.shared.claims import FindSourceConflicts
+from tools.shared.results import ConflictResult
 
 logger = logging.getLogger(__name__)
 

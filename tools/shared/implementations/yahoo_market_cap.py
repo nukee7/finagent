@@ -14,7 +14,7 @@ from datetime import date
 
 from shared.domain.enums import MarketCapClassification
 from shared.domain.market_cap import MarketCapResult
-from shared.tools.market_cap import GetMarketCapClassification
+from tools.shared.market_cap import GetMarketCapClassification
 
 logger = logging.getLogger(__name__)
 

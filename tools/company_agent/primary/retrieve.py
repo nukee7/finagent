@@ -16,8 +16,8 @@ from html.parser import HTMLParser
 import httpx
 
 from shared.domain.evidence import SourceMetadata
-from company_agent.tools.base import RetrieveSourceRecord
-from company_agent.tools.primary.text_store import FilingTextStore
+from tools.company_agent.base import RetrieveSourceRecord
+from tools.company_agent.primary.text_store import FilingTextStore
 
 logger = logging.getLogger(__name__)
 

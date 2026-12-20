@@ -19,7 +19,7 @@ import httpx
 
 from shared.domain.enums import SourceTier
 from shared.domain.evidence import SourceMetadata
-from company_agent.tools.base import SearchPrimarySources, SourceSearchResult
+from tools.company_agent.base import SearchPrimarySources, SourceSearchResult
 
 logger = logging.getLogger(__name__)
 

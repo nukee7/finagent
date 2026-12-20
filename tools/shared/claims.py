@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 
 from shared.domain.claims import Claim
 from shared.domain.evidence import EvidenceRecord
-from shared.tools.results import ClaimValidationResult, ConflictResult
+from tools.shared.results import ClaimValidationResult, ConflictResult
 
 
 class FindSourceConflicts(ABC):

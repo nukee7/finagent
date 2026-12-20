@@ -28,7 +28,7 @@ from mutual_fund_agent.contracts import (
     HoldingsSection,
     NavSection,
 )
-from mutual_fund_agent.tools import AmfiNavTool
+from tools.mutual_fund_agent import AmfiNavTool
 
 logger = logging.getLogger(__name__)
 
@@ -187,14 +187,14 @@ class MutualFundAgent:
         """
         try:
             from company_agent.agent import CompanyAgent
-            from company_agent.api.dependencies import _create_default_registry
+            from tools.company_agent.factory import create_default_registry
             from company_agent.contracts.request import (
                 AuthorizedSources,
                 CompanyResearchRequest,
             )
             from shared.domain.enums import InvocationContext, ResearchDepth
 
-            agent = CompanyAgent(tools=_create_default_registry(api_key=api_key))
+            agent = CompanyAgent(tools=create_default_registry(api_key=api_key))
             year = date.today().year
             creq = CompanyResearchRequest(
                 request_id=f"{request.request_id}-underlying",
